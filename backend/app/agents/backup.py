@@ -115,8 +115,8 @@ class BackupAgent:
         db = database or details.database
         if not db:
             raise BackupError("No database specified for backup.")
-        if not details.username or not details.password:
-            raise BackupError("Backup requires a SQL-auth connection.")
+        if details.auth_type == "sql" and (not details.username or not details.password):
+            raise BackupError("SQL-auth backup requires both username and password.")
         if _UNSAFE_NAME_RE.search(db):
             raise BackupError(
                 f"Refusing to back up a database whose name fails the safety check: {db!r}"
@@ -130,11 +130,16 @@ class BackupAgent:
         # SQLAlchemy URL builder because BACKUP DATABASE / RESTORE
         # VERIFYONLY want a plain ODBC connection string, and the
         # driver name is per-machine.
+        server = details.host if details.auth_type == "windows" and details.port == 1433 else f"{details.host},{details.port}"
+        auth = (
+            "Trusted_Connection=yes;"
+            if details.auth_type == "windows"
+            else f"UID={details.username};PWD={details.password.get_secret_value()};"
+        )
         conn_str = (
             f"DRIVER={{{details.driver}}};"
-            f"SERVER={details.host},{details.port};"
-            f"UID={details.username};"
-            f"PWD={details.password.get_secret_value()};"
+            f"SERVER={server};"
+            f"{auth}"
             f"Encrypt={'yes' if details.encrypt else 'no'};"
             f"TrustServerCertificate={'yes' if details.trust_server_certificate else 'no'};"
             f"Connection Timeout={details.timeout_seconds};"

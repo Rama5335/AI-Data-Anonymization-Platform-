@@ -29,6 +29,7 @@
 *.tsbuildinfo
 *.pyc
 *.backup
+*.bak
 
 # --- Local databases and backups (may contain real data) --------------------
 *.db

@@ -147,6 +147,10 @@ class OllamaClient(LLMClient):
             "model": self._model,
             "stream": False,
             "format": "json",
+            # Classification recommendations must be reproducible for a
+            # persisted approval workflow. Ollama otherwise samples even
+            # when the prompt and model are unchanged.
+            "options": {"temperature": 0, "seed": 0},
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},

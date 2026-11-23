@@ -513,6 +513,7 @@ def test_ollama_client_sends_format_json(monkeypatch) -> None:
 
     assert captured["url"] == "http://localhost:11434/api/chat"
     assert captured["json"]["format"] == "json"
+    assert captured["json"]["options"] == {"temperature": 0, "seed": 0}
     assert captured["json"]["model"] == "qwen2.5:7b-instruct"
     assert captured["json"]["messages"][0]["role"] == "system"
     assert captured["json"]["messages"][1]["role"] == "user"

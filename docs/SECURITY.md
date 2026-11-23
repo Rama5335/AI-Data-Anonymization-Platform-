@@ -93,7 +93,9 @@ the following hold:
 
 1. `confirm: true` — the operator explicitly approved.
 2. `expected_backup_path` is non-empty, resolves to a path **inside**
-   `BACKUP_DIR`, and the file exists on disk.
+   `BACKUP_DIR`, and has a verified backup record. Server-owned backup
+   paths may be unreadable by the API process because SQL Server has already
+   performed `RESTORE VERIFYONLY`.
 3. A persisted `BackupRecord` exists for that exact path with:
    * `verified = true` (i.e. `RESTORE VERIFYONLY` succeeded), and
    * `database_name` equal to the target database, and
@@ -203,10 +205,11 @@ left stuck in `SINGLE_USER`.
 * **SQLite metadata DB** is used for local dev/tests; production uses
   MSSQL. SQLite's driver ignores some column types but the ORM +
   Alembic migrations are authoritative.
-* **Backup dir visibility:** the gate requires the `.bak` file to be
-  visible from the application process. When MSSQL runs in Docker with
-  a container-only backup directory, mount the same volume into the API
-  container so verification can see the file.
+* **Backup dir visibility:** the API must be able to resolve the configured
+  path and the metadata database must contain a verified record. For
+  server-owned backup directories, SQL Server's successful
+  `RESTORE VERIFYONLY` is authoritative even when the API process cannot
+  read the file directly.
 * **Verification is `RESTORE VERIFYONLY`** (integrity of the backup
   media), not a test-restore. A passing verify does not, by itself,
   prove a restore will succeed against a live database.

@@ -108,7 +108,7 @@ left off. A job is flagged **stale** if it has been in
 
 * **Backend:** Python 3.11, FastAPI, SQLAlchemy 2, Alembic,
   pyodbc, pydantic, loguru, cryptography, faker, requests.
-* **LLM:** Ollama (`qwen2.5:7b-instruct` default; the unit tests
+* **LLM:** Ollama (`qwen2.5:7b` default; the unit tests
   use the `mock` provider so they don't need a model).
 * **Frontend:** Vite 5, React 18, TypeScript, Tailwind 3. No
   external UI library; the design is a paper/ink/IBM Plex stack

@@ -11,7 +11,7 @@ AI Data Anonymization Platform.
 * **frontend** — Vite build served by nginx (`docker/frontend.Dockerfile`).
   Listens on `127.0.0.1:5173` and proxies `/api/*` to the backend.
 * **ollama** — `ollama/ollama:0.3.12` (production compose). Pull
-  `qwen2.5:7b-instruct` explicitly after first start; override with
+  `qwen2.5:7b` explicitly after first start; override with
   `OLLAMA_MODEL` in compose.
 * **mssql** *(optional)* — disposable `mssql/server:2022-latest` for
   the live validators. Bind-mounts `./backups` to
@@ -25,7 +25,7 @@ AI Data Anonymization Platform.
 docker compose -f docker/docker-compose.yml up -d --build
 
 # Pull the LLM (one-time, ~5 GB)
-docker exec -it ai-anonymizer-ollama ollama pull qwen2.5:7b-instruct
+docker exec -it ai-anonymizer-ollama ollama pull qwen2.5:7b
 
 # Open the UI
 open http://127.0.0.1:5173
@@ -78,7 +78,7 @@ docker stack deploy -c docker/docker-compose.prod.yml anonymizer
 docker compose -f docker/docker-compose.prod.yml --env-file docker/.env.prod up -d
 
 # 5. Pull the LLM model (first time)
-docker exec -it ai-anonymizer-ollama ollama pull qwen2.5:7b-instruct
+docker exec -it ai-anonymizer-ollama ollama pull qwen2.5:7b
 ```
 
 The production compose reads `CORS_ORIGINS` from `.env.prod` and requires

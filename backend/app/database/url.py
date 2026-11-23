@@ -25,13 +25,21 @@ def build_mssql_url(details: ConnectionDetails) -> URL:
         "TrustServerCertificate": ("yes" if details.trust_server_certificate else "no"),
         "Connection Timeout": str(details.timeout_seconds),
     }
+    if details.auth_type == "windows":
+        query["Trusted_Connection"] = "yes"
+
+    # A Windows-authenticated default instance may be reachable through the
+    # local SQL Server protocol rather than TCP 1433 (for example when TCP/IP
+    # is disabled and SSMS uses shared memory).  Omitting the default port
+    # preserves that behavior while still honoring explicitly configured ports.
+    port = None if details.auth_type == "windows" and details.port == 1433 else details.port
 
     return URL.create(
         drivername="mssql+pyodbc",
         username=details.username,
         password=password,
         host=details.host,
-        port=details.port,
+        port=port,
         database=details.database,
         query=query,
     )

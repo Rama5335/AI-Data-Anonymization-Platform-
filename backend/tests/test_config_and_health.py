@@ -151,4 +151,4 @@ def test_settings_api_has_no_cloud_provider_fields(app_env, seed_user, auth_head
     body = r.json()
     assert "openai_model" not in body
     assert "openai_base_url" not in body
-    assert body["ollama_model"] == "qwen2.5:7b-instruct"
+    assert body["ollama_model"] == "qwen2.5:7b"

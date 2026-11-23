@@ -40,7 +40,7 @@ it for Docker/orchestrator healthchecks and load-balancer membership.
 4. Copy `.env.example` to `backend/.env` and fill in **new** values for
    `JWT_SECRET_KEY`, `CREDENTIAL_ENCRYPTION_KEY`, and `DATABASE_URL`.
 5. Run `alembic upgrade head` to create/update the metadata schema.
-6. Pull the model: `ollama pull qwen2.5:7b-instruct`.
+6. Pull the model: `ollama pull qwen2.5:7b`.
 7. Start the API (`uvicorn app.main:app --host 127.0.0.1 --port 8765`)
    and the frontend (`cd frontend && npm ci && npm run dev`).
 8. Create the first admin with `BOOTSTRAP_ADMIN_USERNAME` /
@@ -62,7 +62,7 @@ it for Docker/orchestrator healthchecks and load-balancer membership.
       (`http://ollama:11434` inside compose or
       `http://host.docker.internal:11434` for host Ollama). Public URLs
       are rejected at startup.
-- [ ] Pull `qwen2.5:7b-instruct` (or set `OLLAMA_MODEL` to a model you
+- [ ] Pull `qwen2.5:7b` (or set `OLLAMA_MODEL` to a model you
       have pulled) before the first classification request.
 - [ ] Mount a backup volume visible to both MSSQL and the API container;
       `BACKUP_DIR` must contain the `.bak` files the gate verifies.
@@ -81,7 +81,7 @@ it for Docker/orchestrator healthchecks and load-balancer membership.
 ```bash
 $env:LLM_PROVIDER = "ollama"
 $env:OLLAMA_BASE_URL = "http://127.0.0.1:11434"
-$env:OLLAMA_MODEL = "qwen2.5:7b-instruct"
+$env:OLLAMA_MODEL = "qwen2.5:7b"
 # Restart the API.
 ```
 
@@ -213,7 +213,7 @@ checkout:
 * **Unit (every push / PR):** `tests.yml` — pytest + ruff + frontend
   `tsc -b && vite build`.
 * **Live integration (weekly + manual):** `integration.yml` — boots Docker
-  MSSQL, pulls qwen2.5:7b-instruct, runs the live validators.
+  MSSQL, pulls qwen2.5:7b, runs the live validators.
 
 If the workflows are absent from a snapshot, run the same commands locally
 from `backend/` and `frontend/` (see "Run all unit tests" above).

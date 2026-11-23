@@ -76,11 +76,16 @@ def _odbc_conn_str(details: ConnectionDetails) -> str:
     ``pyodbc`` cannot parse a SQLAlchemy URL string, so we build a
     DSN-style string exactly like the backup agent does.
     """
+    server = details.host if details.auth_type == "windows" and details.port == 1433 else f"{details.host},{details.port}"
+    auth = (
+        "Trusted_Connection=yes;"
+        if details.auth_type == "windows"
+        else f"UID={details.username};PWD={details.password.get_secret_value()};"
+    )
     return (
         f"DRIVER={{{details.driver}}};"
-        f"SERVER={details.host},{details.port};"
-        f"UID={details.username};"
-        f"PWD={details.password.get_secret_value()};"
+        f"SERVER={server};"
+        f"{auth}"
         f"DATABASE={details.database or 'master'};"
         f"Encrypt={'yes' if details.encrypt else 'no'};"
         f"TrustServerCertificate={'yes' if details.trust_server_certificate else 'no'};"
@@ -213,8 +218,6 @@ def _verify_restorable_backup(backup_path: str, database: str) -> str | None:
     ``BackupRecord`` for the requested database. An unverified or
     unrecorded backup is never restorable through this endpoint.
     """
-    from pathlib import Path
-
     from sqlalchemy import select
 
     from app.agents.backup import _normalize_backup_path
@@ -225,11 +228,6 @@ def _verify_restorable_backup(backup_path: str, database: str) -> str | None:
         raise HTTPException(
             status_code=422,
             detail="backup_path is not under the configured backup directory.",
-        )
-    if not Path(path).exists():
-        raise HTTPException(
-            status_code=409,
-            detail="Backup file does not exist or is not visible from the application.",
         )
     with session_scope() as session:
         record = session.execute(
@@ -301,11 +299,16 @@ def rollback_from_backup(
     safe_path = server_path.replace("'", "''")
     safe_db = db.replace("'", "''")
 
+    server = req.connection.host if req.connection.auth_type == "windows" and req.connection.port == 1433 else f"{req.connection.host},{req.connection.port}"
+    auth = (
+        "Trusted_Connection=yes;"
+        if req.connection.auth_type == "windows"
+        else f"UID={req.connection.username};PWD={req.connection.password.get_secret_value()};"
+    )
     conn_str = (
         f"DRIVER={{{req.connection.driver}}};"
-        f"SERVER={req.connection.host},{req.connection.port};"
-        f"UID={req.connection.username};"
-        f"PWD={req.connection.password.get_secret_value()};"
+        f"SERVER={server};"
+        f"{auth}"
         f"Encrypt={'yes' if req.connection.encrypt else 'no'};"
         f"TrustServerCertificate={'yes' if req.connection.trust_server_certificate else 'no'};"
         f"Connection Timeout={req.connection.timeout_seconds};"

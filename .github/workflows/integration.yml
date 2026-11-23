@@ -1,7 +1,7 @@
 name: integration
 
 # Live MSSQL + Ollama integration. Triggered manually or weekly
-# (cron). Heavy: starts Docker MSSQL, pulls qwen2.5:7b-instruct,
+# (cron). Heavy: starts Docker MSSQL, pulls qwen2.5:7b,
 # runs the full validate_phase*.ps1 stack.
 
 on:
@@ -31,12 +31,12 @@ jobs:
             curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break
             sleep 2
           done
-          docker exec ollama ollama pull qwen2.5:7b-instruct
+          docker exec ollama ollama pull qwen2.5:7b
       - name: Run live validators
         working-directory: backend
         env:
           LLM_PROVIDER: ollama
-          OLLAMA_MODEL: qwen2.5:7b-instruct
+          OLLAMA_MODEL: qwen2.5:7b
           OLLAMA_BASE_URL: http://127.0.0.1:11434
         run: |
           pwsh -NoProfile -Command "./scripts/validate_phase3.ps1; ./scripts/validate_phase4.ps1; ./scripts/validate_phase5.ps1; ./scripts/validate_phase6.ps1; ./scripts/validate_phase9.ps1"

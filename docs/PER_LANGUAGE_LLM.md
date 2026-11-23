@@ -22,20 +22,20 @@ inference endpoint.
 
 ```bash
 ollama serve
-ollama pull qwen2.5:7b-instruct
+ollama pull qwen2.5:7b
 ```
 
 ```dotenv
 LLM_PROVIDER=ollama
 OLLAMA_BASE_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=qwen2.5:7b-instruct
+OLLAMA_MODEL=qwen2.5:7b
 OLLAMA_REQUEST_TIMEOUT_SECONDS=120
 ```
 
 | Setting | Env var | Default |
 | --- | --- | --- |
 | Base URL | `OLLAMA_BASE_URL` | `http://localhost:11434` |
-| Model | `OLLAMA_MODEL` | `qwen2.5:7b-instruct` |
+| Model | `OLLAMA_MODEL` | `qwen2.5:7b` |
 | Request timeout | `OLLAMA_REQUEST_TIMEOUT_SECONDS` | `120` |
 
 `OllamaClient` calls `POST /api/chat` with `format: "json"` and parses
@@ -66,7 +66,7 @@ network calls. It is used by the automated tests and by
 
 | Model | Size | Approx. VRAM | Notes |
 | --- | --- | --- | --- |
-| `qwen2.5:7b-instruct` | 4.4 GB | 6 GB | project default; strong instruction following |
+| `qwen2.5:7b` | 4.4 GB | 6 GB | project default; strong instruction following |
 | `llama3.1:8b` | 4.7 GB | 6 GB | supported alternative |
 | `mistral:7b` | 4.1 GB | 5 GB | faster on smaller GPUs |
 

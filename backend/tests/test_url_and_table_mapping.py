@@ -46,6 +46,22 @@ def test_build_mssql_url_rejects_sql_without_password() -> None:
         build_mssql_url(details)
 
 
+def test_build_mssql_url_enables_windows_authentication() -> None:
+    details = ConnectionDetails(
+        host="localhost",
+        port=1433,
+        auth_type="windows",
+        database="Anonymization_TestDB",
+        driver="ODBC Driver 18 for SQL Server",
+        trust_server_certificate=True,
+    )
+    url = build_mssql_url(details)
+    assert url.port is None
+    assert url.username is None
+    assert url.password is None
+    assert url.query["Trusted_Connection"] == "yes"
+
+
 def test_list_objects_translates_table_to_base_table() -> None:
     captured: dict[str, str] = {}
 

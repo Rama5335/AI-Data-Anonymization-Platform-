@@ -19,7 +19,7 @@ yedekler ve parametreli/geri alınabilir UPDATE'lerle anonimleştirir.
 - **Güvenli güncelleme** — parametreli SQL, kimlik doğrulamalı tanımlayıcılar,
   parti bazlı doğrulama ve hata durumunda rollback.
 - **Denetim** — yalnızca ekleme (append-only) audit kaydı; okuma admin'e özel.
-- **Yerel YZ** — yalnızca Ollama (`qwen2.5:7b-instruct`) veya deterministik `mock`.
+- **Yerel YZ** — yalnızca Ollama (`qwen2.5:7b`) veya deterministik `mock`.
   Bulut YZ sağlayıcıları ve genel `OLLAMA_BASE_URL` değerleri reddedilir.
 - **RBAC** — `user` / `admin`; yedekleme, audit, kullanıcı ve sunucu mutasyonları
   admin gerektirir. Arayüz de bu sekmeleri/eylemleri admin olmayanlardan gizler.
@@ -38,7 +38,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8765
 
 # 2) Yerel LLM
 ollama serve
-ollama pull qwen2.5:7b-instruct
+ollama pull qwen2.5:7b
 
 # 3) Frontend
 cd ../frontend

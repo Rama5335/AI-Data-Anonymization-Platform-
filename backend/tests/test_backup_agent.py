@@ -112,14 +112,14 @@ def test_backup_rejects_unsafe_database_name(tmp_path):
         agent.backup(_conn(database="master; DROP DATABASE foo"))
 
 
-def test_backup_requires_sql_auth(tmp_path):
+def test_backup_requires_sql_credentials(tmp_path):
     from app.schemas.discovery import ConnectionDetails
 
     agent = BackupAgent(backup_dir=tmp_path, keep=3)
     bad = ConnectionDetails(
         host="127.0.0.1",
         port=1433,
-        auth_type="windows",
+            auth_type="sql",
         username=None,
         password=None,
         database="anonymizer_app",

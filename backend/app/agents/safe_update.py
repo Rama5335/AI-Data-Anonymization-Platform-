@@ -429,19 +429,20 @@ class SafeUpdateAgent:
                 "Refusing to UPDATE: expected_backup_path is not under the "
                 "configured backup directory.",
             )
-        # The existence check uses the application's own view of the
-        # backup directory — the same view ``GET /backups`` lists from.
-        if not Path(path).exists():
+        record = self._session.execute(
+            select(BackupRecord).where(BackupRecord.backup_path == path)
+        ).scalar_one_or_none()
+        # A server-owned backup directory may be unreadable by the API
+        # process even though SQL Server already completed RESTORE
+        # VERIFYONLY. In that case the verified metadata row is authoritative;
+        # retain the local existence check for unrecorded paths.
+        if record is None and not Path(path).exists():
             _reject(
                 "backup_file_missing",
                 "Refusing to UPDATE: backup file does not exist or is not "
                 "visible from the application; the backup must be created "
                 "and verified before execution.",
             )
-
-        record = self._session.execute(
-            select(BackupRecord).where(BackupRecord.backup_path == path)
-        ).scalar_one_or_none()
         if record is None:
             _reject(
                 "backup_record_missing",

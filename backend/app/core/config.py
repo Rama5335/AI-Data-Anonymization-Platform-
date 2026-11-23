@@ -78,7 +78,7 @@ class Settings(BaseSettings):
         ),
     )
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen2.5:7b-instruct"
+    ollama_model: str = "qwen2.5:7b"
     ollama_request_timeout_seconds: int = Field(default=120, ge=1, le=600)
     backup_dir: str = "./backups"
     backup_keep: int = Field(default=5, ge=1, le=1000)
