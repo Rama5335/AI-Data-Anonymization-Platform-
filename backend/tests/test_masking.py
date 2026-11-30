@@ -77,7 +77,7 @@ def test_hash_strategy_is_deterministic_per_job():
     a = mask_value("ada@example.com", "Hash", "Email", ctx)
     b = mask_value("ada@example.com", "Hash", "Email", ctx)
     assert a == b
-    assert len(a) == 64  # sha256 hex
+    assert len(a) == 30  # truncated to fit NVARCHAR(30)
 
 
 def test_hash_strategy_differs_across_jobs():

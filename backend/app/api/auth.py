@@ -216,6 +216,48 @@ def create_user(
         session.close()
 
 
+@router.post("/auth/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+def register(req: CreateUserRequest) -> UserOut:
+    """Public registration endpoint.
+    
+    Always assigns role="user" regardless of the request payload.
+    Prevents duplicate usernames.
+    """
+    session = session_scope()
+    try:
+        # Force role to "user" for public registration
+        user = User(
+            username=req.username,
+            password_hash=hash_password(req.password),
+            is_active=True,
+            role="user",  # Always "user" for public registration
+        )
+        session.add(user)
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Username {req.username!r} already exists.",
+            ) from exc
+        session.refresh(user)
+        try:
+            from app.agents.audit import AuditAgent
+
+            AuditAgent(session).write(
+                event_type="auth.user_register",
+                outcome="success",
+                user_id=user.id,
+                details={"username": user.username, "role": user.role},
+            )
+        except Exception:  # noqa: BLE001 - never mask user creation
+            pass
+        return _user_to_out(user)
+    finally:
+        session.close()
+
+
 @router.get("/users/me", response_model=UserOut)
 def get_me(user: Annotated[User, Depends(get_current_user)]) -> UserOut:
     return _user_to_out(user)

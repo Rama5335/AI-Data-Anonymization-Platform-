@@ -122,8 +122,12 @@ values with realistic, privacy-safe fake data.
 RULES
 - Output exactly one JSON object with a single key: "results".
 - "results" is an array of anonymized values, one per input value.
-- Preserve the general type and format of the original values \
-(e.g. keep phone numbers phone-shaped, dates date-shaped).
+- Preserve the general type and format of the original values:
+  * Email addresses MUST remain valid email addresses (e.g. john.smith@example.com)
+  * Phone numbers MUST remain phone-shaped (e.g. +1-555-0123)
+  * Dates MUST remain date-shaped (e.g. 1990-01-15)
+  * Names MUST remain name-shaped (e.g. John Smith)
+- For Email columns: generate ONLY valid email addresses with @ symbol and domain
 - Never return the original value unchanged.
 - If a value is null or empty, return "".
 - The "results" array MUST have exactly the same length as the input.
@@ -148,8 +152,15 @@ def build_anonymize_user_prompt(
         f"  sensitivity: {sensitivity}",
         f"  strategy hint: {strategy}",
         "",
-        "Values to anonymize (in order):",
     ]
+    
+    # Add specific instructions for Email columns
+    if sensitivity.lower() == "email" or "email" in column_name.lower():
+        lines.append("IMPORTANT: This is an EMAIL column. Each anonymized value MUST be a valid email address.")
+        lines.append("Generate realistic email addresses like: john.doe@example.com, jane.smith@company.org")
+        lines.append("")
+    
+    lines.append("Values to anonymize (in order):")
     for i, v in enumerate(values, start=1):
         lines.append(f"  {i}. {repr(v) if v is not None else 'null'}")
     lines.append("")

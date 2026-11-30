@@ -18,6 +18,7 @@ import type {
   PendingItem,
   ProbeServerRequest,
   ProbeServerResult,
+  RegisterRequest,
   SampleResultResponse,
   SampleTableRequest,
   SchemaDiscoveryResponse,
@@ -102,6 +103,9 @@ export const api = {
 
   login: (req: LoginRequest) =>
     postJson<LoginResponse>("/auth/login", req),
+
+  register: (req: RegisterRequest) =>
+    postJson<LoginResponse["user"]>("/auth/register", req),
 
   me: () => getJson<LoginResponse["user"]>("/users/me"),
 

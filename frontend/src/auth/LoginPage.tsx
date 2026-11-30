@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 
-export function LoginPage() {
+export function LoginPage(props: { onSwitchToRegister: () => void }) {
   const { login } = useAuth();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -62,6 +62,13 @@ export function LoginPage() {
         ) : null}
         <button type="submit" className="btn-accent w-full" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
+        </button>
+        <button
+          type="button"
+          onClick={props.onSwitchToRegister}
+          className="text-[10px] font-mono text-mute hover:text-ink transition-colors w-full text-center"
+        >
+          Need an account? Create one
         </button>
         <p className="text-[10px] font-mono text-mute">
           token is kept in memory only · ask an administrator for an account

@@ -267,3 +267,100 @@ def test_bootstrap_admin_password_reconciled_when_user_exists(monkeypatch, tmp_p
         json={"username": "admin", "password": "old-mistyped-password"},
     )
     assert r_old.status_code == 401
+
+
+def test_register_creates_user_with_user_role(monkeypatch, tmp_path):
+    """Public registration always creates a user with role='user'."""
+    _setup(monkeypatch, tmp_path)
+    r = client.post(
+        "/auth/register",
+        json={"username": "newuser", "password": "newuser-pwd-123", "role": "admin"},
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["username"] == "newuser"
+    # Role should be forced to "user" even if admin was requested
+    assert body["role"] == "user"
+    assert body["is_active"] is True
+
+
+def test_register_duplicate_username_returns_409(monkeypatch, tmp_path):
+    """Registering with an existing username returns 409."""
+    _seed(monkeypatch, tmp_path)
+    r = client.post(
+        "/auth/register",
+        json={"username": "alice", "password": "alice-new-pwd-123", "role": "user"},
+    )
+    assert r.status_code == 409
+    assert "alice" in r.text.lower()
+
+
+def test_register_enforces_minimum_password_length(monkeypatch, tmp_path):
+    """Registration fails with password shorter than 8 characters."""
+    _setup(monkeypatch, tmp_path)
+    r = client.post(
+        "/auth/register",
+        json={"username": "shortpwd", "password": "short", "role": "user"},
+    )
+    assert r.status_code == 422  # Validation error
+
+
+def test_register_enforces_minimum_username_length(monkeypatch, tmp_path):
+    """Registration fails with username shorter than 3 characters."""
+    _setup(monkeypatch, tmp_path)
+    r = client.post(
+        "/auth/register",
+        json={"username": "ab", "password": "valid-pwd-123", "role": "user"},
+    )
+    assert r.status_code == 422  # Validation error
+
+
+def test_register_and_login_flow(monkeypatch, tmp_path):
+    """Complete registration and login flow for a synthetic user."""
+    _setup(monkeypatch, tmp_path)
+    # Register
+    r_reg = client.post(
+        "/auth/register",
+        json={"username": "testuser", "password": "testuser-pwd-123", "role": "user"},
+    )
+    assert r_reg.status_code == 201, r_reg.text
+    user_id = r_reg.json()["id"]
+    
+    # Login with the newly registered user
+    r_login = client.post(
+        "/auth/login",
+        json={"username": "testuser", "password": "testuser-pwd-123"},
+    )
+    assert r_login.status_code == 200, r_login.text
+    body = r_login.json()
+    assert body["user"]["username"] == "testuser"
+    assert body["user"]["role"] == "user"
+    assert body["user"]["id"] == user_id
+    assert "access_token" in body
+
+
+def test_registered_user_cannot_create_admin_account(monkeypatch, tmp_path):
+    """A registered user with role='user' cannot create admin accounts."""
+    _setup(monkeypatch, tmp_path)
+    # Register a regular user
+    r_reg = client.post(
+        "/auth/register",
+        json={"username": "regularuser", "password": "regular-pwd-123", "role": "user"},
+    )
+    assert r_reg.status_code == 201
+    
+    # Login
+    r_login = client.post(
+        "/auth/login",
+        json={"username": "regularuser", "password": "regular-pwd-123"},
+    )
+    token = r_login.json()["access_token"]
+    
+    # Try to create an admin user (should fail)
+    r_create = client.post(
+        "/users",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"username": "newadmin", "password": "admin-pwd-123", "role": "admin"},
+    )
+    assert r_create.status_code == 403  # Forbidden
+

@@ -1,9 +1,12 @@
 """Read-only MSSQL discovery client; never executes DDL or DML."""
 
+import logging
 from dataclasses import dataclass
 
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import URL
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -19,18 +22,33 @@ class MssqlDiscoveryClient:
     """Safely inspect MSSQL metadata through fixed, read-only catalog queries."""
 
     def __init__(self, connection_url: URL | str, timeout_seconds: int = 15) -> None:
-        self._engine: Engine = create_engine(
-            connection_url,
-            pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=5,
-            connect_args={"timeout": timeout_seconds},
+        logger.info(
+            f"Creating MSSQL client: url_type={type(connection_url).__name__}, "
+            f"timeout={timeout_seconds}"
         )
+        try:
+            self._engine: Engine = create_engine(
+                connection_url,
+                pool_pre_ping=True,
+                pool_size=5,
+                max_overflow=5,
+                connect_args={"timeout": timeout_seconds},
+            )
+            logger.info("SQLAlchemy engine created successfully")
+        except Exception as e:
+            logger.error(f"Failed to create engine: {type(e).__name__}: {str(e)[:100]}")
+            raise
 
     def test_connection(self) -> None:
         """Open and immediately validate a connection without changing target state."""
-        with self._engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
+        logger.info("Testing connection...")
+        try:
+            with self._engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+            logger.info("Connection test successful")
+        except Exception as e:
+            logger.error(f"Connection test failed: {type(e).__name__}: {str(e)[:200]}")
+            raise
 
     def list_databases(self) -> list[str]:
         """Return online, non-snapshot user databases only."""

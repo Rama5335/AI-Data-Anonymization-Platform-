@@ -191,6 +191,114 @@ def test_sql_auth_without_password_is_rejected(monkeypatch, tmp_path) -> None:
     assert response.status_code == 422
 
 
+def test_discovery_requires_authentication(monkeypatch, tmp_path) -> None:
+    """Ensure all discovery endpoints require authentication."""
+    _setup(monkeypatch, tmp_path)
+    payload = _details()
+    
+    # Test without auth header
+    r1 = client.post("/discovery/test-connection", json=payload)
+    assert r1.status_code == 401
+    
+    r2 = client.post("/discovery/databases", json=payload)
+    assert r2.status_code == 401
+    
+    r3 = client.post("/discovery/schemas", json=payload)
+    assert r3.status_code == 401
+    
+    r4 = client.post("/discovery/objects?object_type=TABLE", json=payload)
+    assert r4.status_code == 401
+
+
+def test_connection_details_validation(monkeypatch, tmp_path) -> None:
+    """Ensure connection details are properly validated."""
+    user_id = _seed_user(monkeypatch, tmp_path)
+    
+    # Invalid port
+    payload = _details(port=70000)
+    r1 = client.post("/discovery/test-connection", headers=_auth_token(user_id), json=payload)
+    assert r1.status_code == 422
+    
+    # Invalid auth_type
+    payload = _details(auth_type="invalid")
+    r2 = client.post("/discovery/test-connection", headers=_auth_token(user_id), json=payload)
+    assert r2.status_code == 422
+    
+    # Empty host
+    payload = _details(host="")
+    r3 = client.post("/discovery/test-connection", headers=_auth_token(user_id), json=payload)
+    assert r3.status_code == 422
+
+
+def test_password_never_appears_in_logs_or_responses(monkeypatch, tmp_path) -> None:
+    """Critical security test: ensure passwords are never exposed."""
+    user_id = _seed_user(monkeypatch, tmp_path)
+    
+    # Create a fake client that raises an error containing password-like data
+    fake_client = _FakeClient(
+        raise_on_test=RuntimeError(
+            "Login failed for user 'sa'. Connection string: "
+            "Server=localhost;UID=sa;PWD=MyVerySecretPassword123!;Database=test"
+        )
+    )
+    
+    with patch("app.api.discovery.MssqlDiscoveryClient", return_value=fake_client):
+        response = client.post(
+            "/discovery/test-connection",
+            headers=_auth_token(user_id),
+            json=_details(password="MyVerySecretPassword123!"),
+        )
+    
+    # Response should be 503 (service unavailable)
+    assert response.status_code == 503
+    
+    # The password should NEVER appear in the response
+    response_text = response.text.lower()
+    assert "myverysecretpassword123" not in response_text
+    assert "secretpassword" not in response_text
+    
+    # Should contain redaction marker
+    assert "[REDACTED]" in response.text.upper()
+
+
+def test_list_objects_with_views(monkeypatch, tmp_path) -> None:
+    """Test listing views specifically."""
+    user_id = _seed_user(monkeypatch, tmp_path)
+    fake_client = _FakeClient(
+        objects=[
+            _FakeObject(schema_name="dbo", name="vw_CustomerOrders", object_type="VIEW"),
+        ]
+    )
+    with patch("app.api.discovery.MssqlDiscoveryClient", return_value=fake_client):
+        response = client.post(
+            "/discovery/objects?object_type=VIEW",
+            headers=_auth_token(user_id),
+            json=_details(),
+        )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["objects"]) == 1
+    assert body["objects"][0]["object_type"] == "VIEW"
+
+
+def test_windows_auth_does_not_require_password(monkeypatch, tmp_path) -> None:
+    """Windows authentication should work without explicit password."""
+    user_id = _seed_user(monkeypatch, tmp_path)
+    fake_client = _FakeClient()
+    
+    payload = _details(auth_type="windows", username=None, password=None)
+    
+    with patch("app.api.discovery.MssqlDiscoveryClient", return_value=fake_client):
+        response = client.post(
+            "/discovery/test-connection",
+            headers=_auth_token(user_id),
+            json=payload,
+        )
+    
+    # Should succeed (Windows auth doesn't need explicit credentials)
+    assert response.status_code == 200
+
+
 class _FakeObject:
     def __init__(self, schema_name: str, name: str, object_type: str) -> None:
         self.schema_name = schema_name

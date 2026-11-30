@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { LoginPage } from "./auth/LoginPage";
+import { RegisterPage } from "./auth/RegisterPage";
 import { ConnectionForm } from "./components/ConnectionForm";
 import { DiscoveryPanel } from "./components/DiscoveryPanel";
 import { LiveWire } from "./components/LiveWire";
@@ -65,6 +66,7 @@ const ADMIN_ONLY_TABS: ReadonlySet<Tab> = new Set<Tab>(["backup", "audit", "user
 
 function Inner() {
   const { state, logout } = useAuth();
+  const [showRegister, setShowRegister] = useState(false);
 
   // Show the login page until we know we have a session.
   if (state.kind === "loading") {
@@ -75,7 +77,11 @@ function Inner() {
     );
   }
   if (state.kind === "anonymous") {
-    return <LoginPage />;
+    return showRegister ? (
+      <RegisterPage onSwitchToLogin={() => setShowRegister(false)} />
+    ) : (
+      <LoginPage onSwitchToRegister={() => setShowRegister(true)} />
+    );
   }
 
   return <AppShell user={state.user} logout={logout} />;

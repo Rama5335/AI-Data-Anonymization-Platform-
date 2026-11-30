@@ -11,6 +11,7 @@ type AuthState =
 type AuthContextValue = {
   state: AuthState;
   login: (username: string, password: string) => Promise<AuthUser>;
+  register: (username: string, password: string) => Promise<AuthUser>;
   logout: () => void;
 };
 
@@ -46,12 +47,21 @@ export function AuthProvider(props: { children: ReactNode }) {
     return res.user;
   }, []);
 
+  const register = useCallback(async (username: string, password: string) => {
+    await api.register({ username, password });
+    // After registration, auto-login
+    const res: LoginResponse = await api.login({ username, password });
+    setAuthToken(res.access_token);
+    setState({ kind: "authenticated", user: res.user, token: res.access_token });
+    return res.user;
+  }, []);
+
   const logout = useCallback(() => {
     setAuthToken(null);
     setState({ kind: "anonymous" });
   }, []);
 
-  const value = useMemo<AuthContextValue>(() => ({ state, login, logout }), [state, login, logout]);
+  const value = useMemo<AuthContextValue>(() => ({ state, login, register, logout }), [state, login, register, logout]);
   return <AuthContext.Provider value={value}>{props.children}</AuthContext.Provider>;
 }
 

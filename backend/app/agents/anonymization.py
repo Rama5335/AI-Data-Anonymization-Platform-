@@ -13,6 +13,7 @@ input value always maps to the same output within a single run
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +28,9 @@ from app.classification.prompts import (
 # Maximum values per LLM call to avoid prompt-too-long errors.
 BATCH_SIZE = 50
 
+# Simple email validation regex
+_EMAIL_RE = re.compile(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$')
+
 
 @dataclass
 class AnonymizationContext:
@@ -38,6 +42,35 @@ class AnonymizationContext:
 
     def cache_key(self, table: str, column: str, value: Any) -> tuple[str, str, Any]:
         return (table, column, value)
+
+
+def _validate_email_format(values: list[str], column_name: str) -> list[str]:
+    """Validate that all values are valid email addresses.
+    
+    If a value is not a valid email, replace it with a fake email
+    to ensure database constraints are met.
+    """
+    from faker import Faker
+    faker = Faker()
+    
+    validated = []
+    for val in values:
+        if not val or val == "":
+            validated.append("")
+        elif _EMAIL_RE.match(str(val)):
+            validated.append(val)
+        else:
+            # LLM returned invalid email - generate a fake one
+            logger.warning(
+                "LLM returned invalid email '{}' for column {}; replacing with fake email",
+                val,
+                column_name,
+            )
+            # Generate a simple fake email
+            fake_email = faker.email()
+            validated.append(fake_email)
+    
+    return validated
 
 
 class AnonymizationAgent:
@@ -136,6 +169,10 @@ class AnonymizationAgent:
                 while len(anonymized) < len(batch_values):
                     anonymized.append("")
                 anonymized = anonymized[: len(batch_values)]
+
+            # Validate email format for Email columns
+            if sensitivity.lower() == "email" or "email" in column.lower():
+                anonymized = _validate_email_format(anonymized, column)
 
             # Map results back and populate cache.
             for (orig_idx, orig_val), anon_val in zip(batch, anonymized):

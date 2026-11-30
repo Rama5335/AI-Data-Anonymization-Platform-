@@ -162,7 +162,9 @@ def _hash(value: Any, ctx: MaskingContext, column: str) -> str:
     cache_key = (column, _normalize_for_cache(value))
     if cache_key in ctx._cache:
         return ctx._cache[cache_key]
-    digest = hashlib.sha256(ctx.salt + str(value).encode("utf-8")).hexdigest()
+    # Use HMAC-SHA256 for secure deterministic hashing
+    # Truncate to 30 hex characters to fit NVARCHAR(30) constraint
+    digest = hmac.new(ctx.salt, str(value).encode("utf-8"), hashlib.sha256).hexdigest()[:30]
     ctx._cache[cache_key] = digest
     return digest
 
