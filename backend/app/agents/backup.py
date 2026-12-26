@@ -78,16 +78,17 @@ class BackupResult:
 class BackupAgent:
     """Run native ``BACKUP DATABASE`` against a target MSSQL instance."""
 
-    def __init__(
-        self,
-        backup_dir: str | os.PathLike[str] = DEFAULT_BACKUP_DIR,
-        keep: int = DEFAULT_KEEP,
-    ) -> None:
-        self._raw_dir = os.fspath(backup_dir)
-        self._backup_dir = Path(self._raw_dir).resolve()
-        self._keep = max(1, int(keep))
-        self._backup_dir.mkdir(parents=True, exist_ok=True)
-
+def __init__(
+    self,
+    backup_dir: str | os.PathLike[str] = DEFAULT_BACKUP_DIR,
+    keep: int = DEFAULT_KEEP,
+    server_backup_dir: str = "/var/opt/mssql/backups",
+) -> None:
+    self._raw_dir = os.fspath(backup_dir)
+    self._server_dir = server_backup_dir
+    self._backup_dir = Path(self._raw_dir).resolve()
+    self._keep = max(1, int(keep))
+    self._backup_dir.mkdir(parents=True, exist_ok=True)
     @property
     def backup_dir(self) -> Path:
         return self._backup_dir
@@ -167,7 +168,7 @@ class BackupAgent:
             # ``BACKUP_DIR`` may name a directory only the database
             # server's container can see (e.g. /var/opt/mssql/backups);
             # hand the server the POSIX form it actually executes.
-            server_path = server_backup_path(self._raw_dir, str(out))
+            server_path = server_backup_path(self._server_dir, str(out))
             safe_path = server_path.replace("'", "''")
             sql = (
                 f"BACKUP DATABASE [{db}] TO DISK = N'{safe_path}' " "WITH INIT, FORMAT, COMPRESSION"

@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5:7b"
     ollama_request_timeout_seconds: int = Field(default=120, ge=1, le=600)
     backup_dir: str = "./backups"
+    backup_server_dir: str = "/var/opt/mssql/backups"
     backup_keep: int = Field(default=5, ge=1, le=1000)
     workflow_approval_timeout_hours: int = Field(default=24 * 7, ge=1, le=24 * 30)
     safe_update_batch_size: int = Field(default=500, ge=1, le=100_000)

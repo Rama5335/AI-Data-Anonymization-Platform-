@@ -70,7 +70,11 @@ class BackupListOut(BaseModel):
 
 def _agent() -> BackupAgent:
     settings = get_settings()
-    return BackupAgent(backup_dir=settings.backup_dir, keep=settings.backup_keep)
+    return BackupAgent(
+    backup_dir=settings.backup_dir,
+    keep=settings.backup_keep,
+    server_backup_dir=settings.backup_server_dir,
+)
 
 
 @router.post("", response_model=BackupResultOut)
@@ -85,6 +89,7 @@ def run_backup(req: BackupRequest, user: User = Depends(require_role("admin"))) 
     agent = BackupAgent(
         backup_dir=settings.backup_dir,
         keep=req.keep if req.keep is not None else settings.backup_keep,
+        server_backup_dir=settings.backup_server_dir,
     )
     try:
         result = agent.backup(

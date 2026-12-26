@@ -295,7 +295,8 @@ def rollback_from_backup(
     # The listing may present the backup path as the backend sees it
     # (host form). Translate to the form the database server executes
     # when BACKUP_DIR names a container-only path.
-    server_path = server_backup_path(get_settings().backup_dir, req.backup_path)
+    settings = get_settings()
+    server_path = server_backup_path(settings.backup_server_dir, req.backup_path)
     safe_path = server_path.replace("'", "''")
     safe_db = db.replace("'", "''")
 
