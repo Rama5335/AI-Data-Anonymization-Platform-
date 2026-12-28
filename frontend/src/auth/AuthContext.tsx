@@ -1,17 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { AuthRequiredError, api, setAuthToken } from "../lib/api";
+import { api, setSession, setSessionExpiredHandler } from "../lib/api";
+import type { MessageKey } from "../lib/messages";
 import type { AuthUser, LoginResponse } from "../lib/types";
 
 type AuthState =
   | { kind: "loading" }
-  | { kind: "anonymous" }
-  | { kind: "authenticated"; user: AuthUser; token: string };
+  | { kind: "anonymous"; notice?: MessageKey }
+  | { kind: "authenticated"; user: AuthUser };
 
 type AuthContextValue = {
   state: AuthState;
-  login: (username: string, password: string) => Promise<AuthUser>;
-  register: (username: string, password: string) => Promise<AuthUser>;
+  login: (username: string, password: string) => Promise<void>;
+  register: (username: string, password: string) => Promise<void>;
   logout: () => void;
 };
 
@@ -20,48 +21,63 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider(props: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ kind: "loading" });
 
-  // On mount: try /users/me. We always start with the (empty) token,
-  // so today the API returns 401 and we land in `anonymous`. If we
-  // ever add a refresh-token cookie, this is where it would slot in.
+  const begin = useCallback((res: LoginResponse) => {
+    setSession(res);
+    setState({ kind: "authenticated", user: res.user });
+  }, []);
+
+  // After a page load, continue the session kept in the HttpOnly cookie.
   useEffect(() => {
+    let cancelled = false;
     api
-      .me()
-      .then((user) => {
-        const tok = getStoredToken();
-        if (tok) setAuthToken(tok);
-        setState({ kind: "authenticated", user, token: tok ?? "" });
+      .restoreSession()
+      .then((res) => {
+        if (!cancelled) begin(res);
       })
-      .catch((err) => {
-        if (err instanceof AuthRequiredError) {
-          setState({ kind: "anonymous" });
-        } else {
-          setState({ kind: "anonymous" });
-        }
+      .catch(() => {
+        if (!cancelled) setState({ kind: "anonymous" });
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [begin]);
+
+  // One place handles an expired session for every screen: the signed-in
+  // view (user name, role, data) is unmounted and the login page explains why.
+  useEffect(() => {
+    setSessionExpiredHandler(() => setState({ kind: "anonymous", notice: "session_expired" }));
+    return () => setSessionExpiredHandler(() => undefined);
   }, []);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const res: LoginResponse = await api.login({ username, password });
-    setAuthToken(res.access_token);
-    setState({ kind: "authenticated", user: res.user, token: res.access_token });
-    return res.user;
-  }, []);
+  const login = useCallback(
+    async (username: string, password: string) => begin(await api.login({ username, password })),
+    [begin],
+  );
 
-  const register = useCallback(async (username: string, password: string) => {
-    await api.register({ username, password });
-    // After registration, auto-login
-    const res: LoginResponse = await api.login({ username, password });
-    setAuthToken(res.access_token);
-    setState({ kind: "authenticated", user: res.user, token: res.access_token });
-    return res.user;
-  }, []);
+  const register = useCallback(
+    async (username: string, password: string) => {
+      await api.register({ username, password });
+      begin(await api.login({ username, password }));
+    },
+    [begin],
+  );
 
   const logout = useCallback(() => {
-    setAuthToken(null);
+    setSession(null);
     setState({ kind: "anonymous" });
+    // Only the server can delete the cookie. If that fails, say so: a reload
+    // would otherwise quietly sign this person in again.
+    api.logout().catch(() =>
+      setState((s) =>
+        s.kind === "anonymous" ? { kind: "anonymous", notice: "sign_out_incomplete" } : s,
+      ),
+    );
   }, []);
 
-  const value = useMemo<AuthContextValue>(() => ({ state, login, register, logout }), [state, login, register, logout]);
+  const value = useMemo<AuthContextValue>(
+    () => ({ state, login, register, logout }),
+    [state, login, register, logout],
+  );
   return <AuthContext.Provider value={value}>{props.children}</AuthContext.Provider>;
 }
 
@@ -69,8 +85,4 @@ export function useAuth(): AuthContextValue {
   const v = useContext(AuthContext);
   if (!v) throw new Error("useAuth must be used within an AuthProvider");
   return v;
-}
-
-function getStoredToken(): string | null {
-  return null; // in-memory only; no localStorage
 }

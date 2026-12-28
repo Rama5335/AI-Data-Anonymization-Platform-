@@ -1,52 +1,61 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
-import type { ConnectionDetails, WorkflowState } from "../lib/types";
+import { formatDateTime, label, t } from "../lib/messages";
+import type { JobProgress, WorkflowState } from "../lib/types";
+import type { StepState } from "../lib/workflow";
+import { ErrorBox } from "./ErrorBox";
+import { WorkflowSteps } from "./WorkflowSteps";
 
-type Props = { jobId: string | null; conn: ConnectionDetails; selectedDatabase: string | null };
+type Props = {
+  jobId: string | null;
+  target: string;
+  progress: JobProgress | null;
+  states: StepState[];
+  isAdmin: boolean;
+};
 
-export function WorkflowView({ jobId, conn, selectedDatabase }: Props) {
+export function WorkflowView({ jobId, target, progress, states, isAdmin }: Props) {
+  return (
+    <div className="space-y-4">
+      <header className="hairline-b pb-3">
+        <h2 className="font-display text-lg text-ink">{t("tab_workflow")}</h2>
+        <p className="mt-1 break-words text-xs text-ink">
+          {jobId
+            ? `${t("workflow_target")}: ${target} · ${t("job_ref", { id: jobId.slice(0, 8) })}`
+            : t("workflow_run_first")}
+        </p>
+      </header>
+      <WorkflowSteps states={states} progress={progress} isAdmin={isAdmin} detailed />
+      {jobId ? <ManualPhase key={jobId} jobId={jobId} /> : null}
+    </div>
+  );
+}
+
+/** The phase kept by hand. It is a note for the team and starts nothing. */
+function ManualPhase({ jobId }: { jobId: string }) {
   const [state, setState] = useState<WorkflowState | null>(null);
-  const [busy, setBusy] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
   const [phases, setPhases] = useState<Record<string, string[]>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  async function refresh() {
-    if (!jobId) return;
-    setBusy(true);
+  const refresh = useCallback(async () => {
     try {
-      const r = await api.getWorkflowState(jobId);
-      setState(r);
+      setState(await api.getWorkflowState(jobId));
       setError(null);
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(false);
     }
-  }
-
-  useEffect(() => {
-    void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId]);
 
   useEffect(() => {
-    void api.getPhases().then(setPhases).catch(() => undefined);
-  }, []);
+    void refresh();
+    api.getPhases().then(setPhases, (e: Error) => setError(e.message));
+  }, [refresh]);
 
-  if (!jobId) {
-    return (
-      <div className="hairline p-6 text-center text-mute font-mono text-sm">
-        Run a discovery first.
-      </div>
-    );
-  }
-
-  async function advance(to_phase: string) {
-    if (!jobId) return;
+  async function advance(phase: string) {
     setBusy(true);
-    setError(null);
     try {
-      await api.transitionWorkflow(jobId, to_phase);
+      await api.transitionWorkflow(jobId, phase);
       await refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -55,56 +64,39 @@ export function WorkflowView({ jobId, conn, selectedDatabase }: Props) {
     }
   }
 
-  const next = state ? phases[state.phase] ?? [] : [];
-
+  const next = state ? (phases[state.phase] ?? null) : null;
   return (
-    <div className="space-y-3">
-      <header className="flex items-center gap-3 hairline-b pb-3">
-        <p className="font-display text-lg text-ink">Workflow</p>
+    <details className="hairline bg-card px-4 py-3">
+      <summary className="cursor-pointer text-sm text-ink">{t("manual_phase")}</summary>
+      <div className="mt-3 space-y-3">
+        <p className="text-xs text-mute">{t("manual_phase_note")}</p>
+        <ErrorBox message={error} />
         {state ? (
-          <p className="text-xs text-mute">
-            phase <span className="font-mono text-ink">{state.phase}</span> · updated{" "}
-            {new Date(state.updated_at).toLocaleString()}{" "}
-            {state.is_stale ? <span className="text-flag">· STALE</span> : null}
+          <p className="text-xs text-ink">
+            {t("workflow_phase")}: <strong>{label("phase", state.phase)}</strong> ·{" "}
+            {t("workflow_updated", { time: formatDateTime(state.updated_at) })}
+            {state.is_stale ? <span className="text-flag"> · {t("workflow_stale")}</span> : null}
           </p>
         ) : null}
-        <div className="ml-auto flex items-center gap-2 text-[11px] font-mono">
-          <button type="button" className="btn-ghost" onClick={() => void refresh()} disabled={busy}>
-            {busy ? "…" : "Refresh"}
-          </button>
-        </div>
-      </header>
-      {error ? (
-        <div className="hairline p-3 text-[11px] font-mono text-flag">{error}</div>
-      ) : null}
-      {state ? (
-        <div className="hairline p-3 text-[11px] font-mono">
-          target <span className="text-ink">{conn.host}:{conn.port}/{selectedDatabase ?? "—"}</span> · job{" "}
-          <span className="text-ink">{state.job_id.slice(0, 8)}</span>
-        </div>
-      ) : null}
-      {next.length > 0 ? (
-        <div className="hairline p-3 flex items-center gap-2 flex-wrap">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-mute">
-            advance to
-          </span>
-          {next.map((p) => (
-            <button
-              key={p}
-              type="button"
-              className="btn-ghost"
-              onClick={() => void advance(p)}
-              disabled={busy}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
-      ) : state ? (
-        <div className="hairline p-3 text-[11px] font-mono text-mute">
-          Terminal phase; no further transitions.
-        </div>
-      ) : null}
-    </div>
+        {next?.length ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-mute">{t("workflow_advance")}:</span>
+            {next.map((phase) => (
+              <button
+                key={phase}
+                type="button"
+                className="btn-ghost"
+                onClick={() => void advance(phase)}
+                disabled={busy}
+              >
+                {label("phase", phase)}
+              </button>
+            ))}
+          </div>
+        ) : next ? (
+          <p className="text-xs text-mute">{t("workflow_terminal")}</p>
+        ) : null}
+      </div>
+    </details>
   );
 }

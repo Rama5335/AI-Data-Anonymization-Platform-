@@ -30,7 +30,9 @@ services:
       BOOTSTRAP_ADMIN_USERNAME: "${BOOTSTRAP_ADMIN_USERNAME:-admin}"
       BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-}"
     volumes:
-      - backups:/backups
+      # The same folder that SQL Server writes to (see mssql below): the API
+      # needs to see the files to show their size and delete old ones.
+      - ./backups:/backups
     depends_on:
       mssql:
         condition: service_healthy
@@ -80,5 +82,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  backups:
   mssql-data:

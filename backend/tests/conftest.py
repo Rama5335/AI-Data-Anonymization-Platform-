@@ -8,6 +8,7 @@ additive: existing test modules keep their own local setup helpers.
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,12 @@ from fastapi.testclient import TestClient
 # production; the real key must come from the environment.
 TEST_ENCRYPTION_KEY = "O7ZpK9d3v8s2eRfTjYwHxLqBnVcMgUaI0pEhKlS9XzAo="
 TEST_JWT_SECRET = "x" * 40
+
+# Importing the app reads the settings, so they must exist before any test
+# module is loaded. Values that are already set in the environment win.
+os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+os.environ.setdefault("JWT_SECRET_KEY", TEST_JWT_SECRET)
+os.environ.setdefault("CREDENTIAL_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
 
 
 @pytest.fixture

@@ -7,6 +7,7 @@ calls the LLM. Failures are surfaced as ``ok=False`` rows so the UI
 can render them.
 """
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.classification import ClassificationAgent, ClassificationOutcome
 from app.agents.report import build_job_report, render_markdown, report_to_dict
+from app.api.errors import ApiError
 from app.classification.factory import build_llm_client
 from app.database.session import session_scope
 from app.models.entities import (
@@ -33,6 +35,15 @@ from app.schemas.classification import (
 )
 from app.security.deps import get_current_user
 from app.security.redaction import redact_text
+
+logger = logging.getLogger(__name__)
+
+
+def _classification_error(exc: Exception) -> ApiError:
+    """Log the model/database text; return only a safe message."""
+    logger.error("Classification failed: %s: %s", type(exc).__name__, redact_text(str(exc)))
+    return ApiError(503, "classification_failed", "Classification failed.")
+
 
 router = APIRouter(prefix="/classification", tags=["classification"])
 
@@ -97,9 +108,7 @@ def classify_column(
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(
-                status_code=503, detail=f"Classification failed: {redact_text(str(exc))}"
-            ) from exc
+            raise _classification_error(exc) from exc
         job_id = _job_id_from_outcome(session, outcomes)
         rows = _read_rows(session, outcomes)
     finally:
@@ -130,9 +139,7 @@ def classify_table(
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(
-                status_code=503, detail=f"Classification failed: {redact_text(str(exc))}"
-            ) from exc
+            raise _classification_error(exc) from exc
         job_id = _job_id_from_outcome(session, outcomes)
         rows = _read_rows(session, outcomes)
     finally:
@@ -166,9 +173,7 @@ def classify_job(
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(
-                status_code=503, detail=f"Classification failed: {redact_text(str(exc))}"
-            ) from exc
+            raise _classification_error(exc) from exc
         rows = _read_rows(session, outcomes)
     finally:
         session.close()

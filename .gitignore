@@ -31,6 +31,10 @@
 *.backup
 *.bak
 
+# --- Browser test output ----------------------------------------------------
+frontend/test-results/
+frontend/playwright-report/
+
 # --- Local databases and backups (may contain real data) --------------------
 *.db
 *.sqlite

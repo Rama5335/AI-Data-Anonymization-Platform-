@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { t } from "../lib/messages";
+import { ErrorBox } from "./ErrorBox";
+import { JobHistory } from "./JobHistory";
+import { Prerequisite } from "./Prerequisite";
 import type {
   BackupList,
   ConnectionDetails,
@@ -44,8 +48,9 @@ export function ExecutionMonitor({ jobId, conn, selectedDatabase, isAdmin = fals
 
   if (!jobId || !selectedDatabase) {
     return (
-      <div className="hairline p-6 text-center text-mute font-mono text-sm">
-        Run a discovery + classification first.
+      <div className="space-y-4">
+        <Prerequisite title="tab_execution" text="execution_run_first" />
+        <JobHistory isAdmin={isAdmin} refreshKey={null} />
       </div>
     );
   }
@@ -76,7 +81,7 @@ export function ExecutionMonitor({ jobId, conn, selectedDatabase, isAdmin = fals
         job_id: jobId,
         connection: { ...conn, database: selectedDatabase },
         expected_backup_path: backupPath,
-        confirm: confirmText === "MASK AND UPDATE",
+        confirm: confirmText.trim() === t("apply_phrase"),
         dry_run: false,
       });
       setResults(r.results);
@@ -93,94 +98,95 @@ export function ExecutionMonitor({ jobId, conn, selectedDatabase, isAdmin = fals
 
   return (
     <div className="space-y-3">
-      <header className="flex items-center gap-3 hairline-b pb-3">
-        <p className="font-display text-lg text-ink">Execution Monitor</p>
+      <header className="flex flex-wrap items-center gap-3 hairline-b pb-3">
+        <p className="font-display text-lg text-ink">{t("tab_execution")}</p>
         <p className="text-xs text-mute">
-          {selectedDatabase} · job <span className="font-mono">{jobId.slice(0, 8)}</span>
+          {selectedDatabase} · {t("job_ref", { id: jobId.slice(0, 8) })}
         </p>
         <div className="ml-auto flex items-center gap-2 text-[11px] font-mono">
           <button type="button" className="btn-ghost" onClick={handlePlan} disabled={busy !== null}>
-            {busy === "plan" ? "Planning…" : "Plan (dry run)"}
+            {busy === "plan" ? t("planning") : t("plan_run")}
           </button>
         </div>
       </header>
-      {error ? (
-        <div className="hairline p-3 text-[11px] font-mono text-flag">{error}</div>
-      ) : null}
+      <ErrorBox message={error} />
       {lastRun ? (
         <div className="hairline p-3 text-[11px] font-mono">
           <span className={lastRun.dry_run ? "text-mute" : "text-accent"}>
-            {lastRun.dry_run ? "DRY RUN" : "APPLIED"}
+            {lastRun.dry_run ? t("dry_run") : t("applied")}
           </span>{" "}
-          · {lastRun.rows} rows touched
+          · {t("rows_touched", { n: lastRun.rows })}
         </div>
       ) : null}
       {plans.length > 0 ? (
         <div className="hairline">
           <p className="px-4 py-2 text-[10px] font-mono uppercase tracking-wider text-mute hairline-b">
-            plan · {plans.length} column{plans.length === 1 ? "" : "s"}
+            {t("plan_title", { n: plans.length })}
           </p>
-          <table className="w-full font-mono text-xs">
-            <thead>
-              <tr className="text-left text-mute">
-                <th className="px-4 py-2 font-normal">table</th>
-                <th className="px-2 py-2 font-normal">column</th>
-                <th className="px-2 py-2 font-normal text-right">rows</th>
-                <th className="px-2 py-2 font-normal text-right">batches</th>
-              </tr>
-            </thead>
-            <tbody>
-              {plans.map((p) => (
-                <tr key={`${p.table}.${p.column}`} className="hairline-t">
-                  <td className="px-4 py-2 text-ink">{p.table}</td>
-                  <td className="px-2 py-2 text-ink">{p.column}</td>
-                  <td className="px-2 py-2 text-right text-ink">{p.row_count_estimate}</td>
-                  <td className="px-2 py-2 text-right text-mute">{p.batches}</td>
+          <div className="overflow-x-auto">
+            <table className="w-full font-mono text-xs">
+              <thead>
+                <tr className="text-left text-mute">
+                  <th className="px-4 py-2 font-normal">{t("table")}</th>
+                  <th className="px-2 py-2 font-normal">{t("column")}</th>
+                  <th className="px-2 py-2 font-normal text-right">{t("rows")}</th>
+                  <th className="px-2 py-2 font-normal text-right">{t("batches")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {plans.map((p) => (
+                  <tr key={`${p.table}.${p.column}`} className="hairline-t">
+                    <td className="px-4 py-2 text-ink">{p.table}</td>
+                    <td className="px-2 py-2 text-ink">{p.column}</td>
+                    <td className="px-2 py-2 text-right text-ink">{p.row_count_estimate}</td>
+                    <td className="px-2 py-2 text-right text-mute">{p.batches}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : null}
       {results ? (
         <div className="hairline">
           <p className="px-4 py-2 text-[10px] font-mono uppercase tracking-wider text-accent hairline-b">
-            result · {results.length} column{results.length === 1 ? "" : "s"}
+            {t("result_title", { n: results.length })}
           </p>
-          <table className="w-full font-mono text-xs">
-            <thead>
-              <tr className="text-left text-mute">
-                <th className="px-4 py-2 font-normal">table</th>
-                <th className="px-2 py-2 font-normal">column</th>
-                <th className="px-2 py-2 font-normal text-right">rows</th>
-                <th className="px-2 py-2 font-normal text-right">duration</th>
-              </tr>
-            </thead>
-            <tbody>
-              {results.map((r) => (
-                <tr key={`${r.table}.${r.column}`} className="hairline-t">
-                  <td className="px-4 py-2 text-ink">{r.table}</td>
-                  <td className="px-2 py-2 text-ink">{r.column}</td>
-                  <td className="px-2 py-2 text-right text-ink">{r.rows_updated}</td>
-                  <td className="px-2 py-2 text-right text-mute">{r.duration_ms}ms</td>
+          <div className="overflow-x-auto">
+            <table className="w-full font-mono text-xs">
+              <thead>
+                <tr className="text-left text-mute">
+                  <th className="px-4 py-2 font-normal">{t("table")}</th>
+                  <th className="px-2 py-2 font-normal">{t("column")}</th>
+                  <th className="px-2 py-2 font-normal text-right">{t("rows")}</th>
+                  <th className="px-2 py-2 font-normal text-right">{t("duration")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {results.map((r) => (
+                  <tr key={`${r.table}.${r.column}`} className="hairline-t">
+                    <td className="px-4 py-2 text-ink">{r.table}</td>
+                    <td className="px-2 py-2 text-ink">{r.column}</td>
+                    <td className="px-2 py-2 text-right text-ink">{r.rows_updated}</td>
+                    <td className="px-2 py-2 text-right text-mute">{t("milliseconds", { n: r.duration_ms })}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : null}
       <div className="hairline p-4 space-y-3">
         <p className="text-[10px] font-mono uppercase tracking-wider text-mute">
-          apply (live)
+          {t("apply_title")}
         </p>
         {!isAdmin ? (
           <p className="text-[11px] font-mono text-mute">
-            Applying an update requires the admin role. You can still generate a
-            dry-run plan above.
+            {t("apply_admin_only")}
           </p>
         ) : null}
         <label className="block text-[11px] font-mono">
-          <span className="text-mute">expected_backup_path</span>
+          <span className="text-mute">{t("apply_backup")}</span>
           {(backupList?.records ?? []).some((r) => r.verified) ? (
             <select
               className="input mt-1 text-[11px]"
@@ -188,7 +194,7 @@ export function ExecutionMonitor({ jobId, conn, selectedDatabase, isAdmin = fals
               onChange={(e) => setBackupPath(e.target.value)}
               disabled={!isAdmin}
             >
-              <option value="">-- select a verified backup --</option>
+              <option value="">{t("apply_backup_pick")}</option>
               {(backupList?.records ?? [])
                 .filter((r) => r.verified)
                 .map((r) => (
@@ -209,11 +215,11 @@ export function ExecutionMonitor({ jobId, conn, selectedDatabase, isAdmin = fals
         </label>
         <label className="block text-[11px] font-mono">
           <span className="text-mute">
-            type <span className="text-ink">MASK AND UPDATE</span> to confirm
+            {t("apply_phrase_label", { phrase: t("apply_phrase") })}
           </span>
           <input
             className="input mt-1"
-            placeholder="MASK AND UPDATE"
+            placeholder={t("apply_phrase")}
             value={confirmText}
             onChange={(e) => setConfirmText(e.target.value)}
             disabled={!isAdmin}
@@ -222,12 +228,13 @@ export function ExecutionMonitor({ jobId, conn, selectedDatabase, isAdmin = fals
         <button
           type="button"
           className="btn-accent"
-          disabled={!isAdmin || confirmText !== "MASK AND UPDATE" || !backupPath || busy !== null}
+          disabled={!isAdmin || confirmText.trim() !== t("apply_phrase") || !backupPath || busy !== null}
           onClick={handleApply}
         >
-          {busy === "apply" ? "Applying..." : "Apply (irreversible)"}
+          {busy === "apply" ? t("applying") : t("apply")}
         </button>
       </div>
+      <JobHistory isAdmin={isAdmin} refreshKey={results} />
     </div>
   );
 }

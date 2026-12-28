@@ -22,16 +22,18 @@ def test_env(monkeypatch, tmp_path):
     sess.get_engine.cache_clear()
     sess.get_session_factory.cache_clear()
     from app.models import Base
+
     Base.metadata.create_all(sess.get_engine())
 
 
 def test_create_test_user_via_register(test_env):
     """Create test user 'Test öğrenci' via register endpoint."""
     from fastapi.testclient import TestClient
+
     from app.main import app
-    
+
     client = TestClient(app)
-    
+
     # Register the test user
     response = client.post(
         "/auth/register",
@@ -40,10 +42,10 @@ def test_create_test_user_via_register(test_env):
             "password": "Test1234",
         },
     )
-    
+
     assert response.status_code == 201, response.text
     body = response.json()
-    
+
     # Verify response
     assert body["username"] == "Test öğrenci"
     assert body["role"] == "user"
@@ -55,10 +57,11 @@ def test_create_test_user_via_register(test_env):
 def test_test_user_can_login(test_env):
     """Verify test user can log in successfully."""
     from fastapi.testclient import TestClient
+
     from app.main import app
-    
+
     client = TestClient(app)
-    
+
     # Create user first
     client.post(
         "/auth/register",
@@ -67,7 +70,7 @@ def test_test_user_can_login(test_env):
             "password": "Test1234",
         },
     )
-    
+
     # Try to login
     response = client.post(
         "/auth/login",
@@ -76,10 +79,10 @@ def test_test_user_can_login(test_env):
             "password": "Test1234",
         },
     )
-    
+
     assert response.status_code == 200, response.text
     body = response.json()
-    
+
     # Verify token and user data
     assert body["token_type"] == "bearer"
     assert "access_token" in body
@@ -92,10 +95,11 @@ def test_test_user_can_login(test_env):
 def test_test_user_has_normal_user_permissions(test_env):
     """Verify test user has normal user role, not admin."""
     from fastapi.testclient import TestClient
+
     from app.main import app
-    
+
     client = TestClient(app)
-    
+
     # Create and login as test user
     client.post(
         "/auth/register",
@@ -104,7 +108,7 @@ def test_test_user_has_normal_user_permissions(test_env):
             "password": "Test1234",
         },
     )
-    
+
     login_response = client.post(
         "/auth/login",
         json={
@@ -112,15 +116,15 @@ def test_test_user_has_normal_user_permissions(test_env):
             "password": "Test1234",
         },
     )
-    
+
     token = login_response.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
-    
+
     # Test user should be able to access /users/me
     me_response = client.get("/users/me", headers=headers)
     assert me_response.status_code == 200
     assert me_response.json()["role"] == "user"
-    
+
     # Test user should NOT be able to create other users (admin-only)
     create_user_response = client.post(
         "/users",
@@ -137,10 +141,11 @@ def test_test_user_has_normal_user_permissions(test_env):
 def test_username_with_space_is_supported(test_env):
     """Verify that usernames with spaces are supported."""
     from fastapi.testclient import TestClient
+
     from app.main import app
-    
+
     client = TestClient(app)
-    
+
     # Register user with space in username
     response = client.post(
         "/auth/register",
@@ -149,10 +154,10 @@ def test_username_with_space_is_supported(test_env):
             "password": "Password1234",
         },
     )
-    
+
     assert response.status_code == 201
     assert response.json()["username"] == "User With Space"
-    
+
     # Login should work
     login_response = client.post(
         "/auth/login",
@@ -161,17 +166,18 @@ def test_username_with_space_is_supported(test_env):
             "password": "Password1234",
         },
     )
-    
+
     assert login_response.status_code == 200
 
 
 def test_username_with_turkish_characters_is_supported(test_env):
     """Verify that Turkish characters (ö, ğ, etc.) are supported in username."""
     from fastapi.testclient import TestClient
+
     from app.main import app
-    
+
     client = TestClient(app)
-    
+
     # Register user with Turkish characters
     response = client.post(
         "/auth/register",
@@ -180,10 +186,10 @@ def test_username_with_turkish_characters_is_supported(test_env):
             "password": "Password1234",
         },
     )
-    
+
     assert response.status_code == 201
     assert response.json()["username"] == "Öğrenci Kullanıcı"
-    
+
     # Login should work
     login_response = client.post(
         "/auth/login",
@@ -192,5 +198,5 @@ def test_username_with_turkish_characters_is_supported(test_env):
             "password": "Password1234",
         },
     )
-    
+
     assert login_response.status_code == 200

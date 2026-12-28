@@ -21,6 +21,13 @@ The overriding invariant:
   environment; there are no defaults, so the app refuses to start
   without them. Both are `SecretStr` and are never rendered in logs.
 * Token lifetime is bounded by `JWT_ACCESS_TOKEN_MINUTES` (default 30).
+* The access token is kept in browser memory only. A separate session token is
+  stored in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` over HTTPS) and
+  is only accepted by `POST /auth/refresh`. It lasts `SESSION_HOURS`
+  (default 12), is not extended by use, and stops working when the user signs
+  out, is deactivated, or has their password changed.
+* An administrator can set a new password for a user
+  (`POST /users/{id}/password`); the action is audited.
 
 ### Bootstrap
 
@@ -218,10 +225,10 @@ left stuck in `SINGLE_USER`.
 * `docker/docker-compose.yml` contains hardcoded **development**
   credentials. They are acceptable for the local disposable stack but
   must be replaced for any shared deployment (see `docker/.env.prod.example`).
-* **Dependency audit:** `npm ci` currently reports 15 advisories
-  (10 moderate, 5 high) in the frontend dependency tree. They were not
-  auto-fixed because `npm audit fix --force` can introduce breaking
-  major-version changes; review them before a public deployment.
+* **Dependency audit:** `npm audit` reported no advisories on 28 December 2026
+  (Vite 6.4.6). Run it again before a public deployment. Vite versions before
+  6.4.6 allow remote code execution when the development server is reachable
+  from a network; do not expose an older one, for example through a tunnel.
 * **No reverse-proxy auth:** the production compose terminates TLS at
   Caddy and relies on the application's JWT auth. Add an identity-aware
   proxy or network ACL if the deployment requires SSO/MFA.

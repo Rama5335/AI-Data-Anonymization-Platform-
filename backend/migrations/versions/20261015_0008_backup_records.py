@@ -24,17 +24,17 @@ def upgrade() -> None:
         "backup_records",
         sa.Column("id", sa.String(length=36), primary_key=True),
         sa.Column("job_id", sa.String(36), sa.ForeignKey("jobs.id"), nullable=True),
-        sa.Column("database_name", sa.String(length=128), nullable=False),
+        sa.Column("database_name", sa.Unicode(length=128), nullable=False),
         # ``backup_path`` participates in a UNIQUE constraint below, so it
         # must be a bounded string type. SQL Server cannot use TEXT /
         # VARCHAR(MAX) / NVARCHAR(MAX) as an index key column (error 1919),
         # which is exactly what sa.Text() maps to on MSSQL. 512 bytes is
         # far larger than any generated ``<backup_dir>/<db>_<ts>.bak`` path.
-        sa.Column("backup_path", sa.String(length=512), nullable=False),
-        sa.Column("size_bytes", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("backup_path", sa.Unicode(length=512), nullable=False),
+        sa.Column("size_bytes", sa.BigInteger(), nullable=False, server_default="0"),
         sa.Column("verified", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("verification_method", sa.String(length=64), nullable=True),
-        sa.Column("error", sa.Text(), nullable=True),
+        sa.Column("error", sa.UnicodeText(), nullable=True),
         sa.Column(
             "created_by_user_id", sa.String(36), sa.ForeignKey("users.id"), nullable=True
         ),

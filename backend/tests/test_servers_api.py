@@ -229,7 +229,7 @@ def test_probe_result_never_exposes_passwords(monkeypatch, tmp_path):
         json={"name": "test-redaction", "host": "127.0.0.1", "port": 9999, "auth_type": "sql"},
     )
     sid = r.json()["id"]
-    
+
     # Use a password in the probe request
     r2 = client.post(
         f"/servers/{sid}/probe",
@@ -238,12 +238,12 @@ def test_probe_result_never_exposes_passwords(monkeypatch, tmp_path):
     )
     assert r2.status_code == 200
     body = r2.json()
-    
+
     # The password should NEVER appear in the response
     response_text = r2.text.lower()
     assert "mysecretpassword123" not in response_text
     assert "secretpassword" not in response_text
-    
+
     # Error message should be present but redacted
     if body.get("error"):
         assert "[REDACTED]" in body["error"] or "pwd=" not in body["error"].lower()
@@ -283,10 +283,11 @@ def test_non_admin_cannot_create_servers(monkeypatch, tmp_path):
         )
         session.add(user)
         session.commit()
-    
+
     settings = get_settings()
     with session_scope() as session:
         from sqlalchemy import select
+
         user = session.execute(select(User).where(User.username == "regularuser")).scalar_one()
     token = create_access_token(
         subject=user.id,
@@ -294,7 +295,7 @@ def test_non_admin_cannot_create_servers(monkeypatch, tmp_path):
         expires_in_minutes=10,
         algorithm="HS256",
     )
-    
+
     r = client.post(
         "/servers",
         headers={"Authorization": f"Bearer {token}"},
@@ -322,7 +323,7 @@ def test_non_admin_can_read_servers(monkeypatch, tmp_path):
         session.add(admin)
         session.add(user)
         session.commit()
-    
+
     # Admin creates a server
     admin_token = _admin_token()
     r1 = client.post(
@@ -331,11 +332,12 @@ def test_non_admin_can_read_servers(monkeypatch, tmp_path):
         json={"name": "shared-server", "host": "localhost", "port": 1433, "auth_type": "sql"},
     )
     assert r1.status_code == 201
-    
+
     # Regular user can list servers
     settings = get_settings()
     with session_scope() as session:
         from sqlalchemy import select
+
         user = session.execute(select(User).where(User.username == "regularuser")).scalar_one()
     user_token = create_access_token(
         subject=user.id,
@@ -343,9 +345,8 @@ def test_non_admin_can_read_servers(monkeypatch, tmp_path):
         expires_in_minutes=10,
         algorithm="HS256",
     )
-    
+
     r2 = client.get("/servers", headers={"Authorization": f"Bearer {user_token}"})
     assert r2.status_code == 200
     assert len(r2.json()) == 1
     assert r2.json()[0]["name"] == "shared-server"
-

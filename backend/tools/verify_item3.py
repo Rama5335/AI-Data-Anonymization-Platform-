@@ -58,7 +58,10 @@ def main() -> int:
     # 1. login
     r = requests.post(
         f"{API}/auth/login",
-        json={"username": "root", "password": os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "CHANGE_ME")},
+        json={
+            "username": "root",
+            "password": os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "CHANGE_ME"),
+        },
         timeout=10,
     )
     if r.status_code != 200:

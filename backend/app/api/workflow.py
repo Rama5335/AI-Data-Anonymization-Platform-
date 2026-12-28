@@ -3,15 +3,17 @@
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.agents.progress import JobProgress, ProgressReader
 from app.agents.workflow import (
     Phase,
     WorkflowError,
     WorkflowOrchestrator,
     allowed_transitions,
 )
+from app.api.errors import ApiError
 from app.database.session import session_scope
 from app.models.entities import User
 from app.security.deps import get_current_user
@@ -36,6 +38,57 @@ class TransitionRequest(BaseModel):
 class TransitionResponse(BaseModel):
     ok: bool
     state: WorkflowStateOut
+
+
+class JobProgressOut(BaseModel):
+    job_id: str
+    database: str
+    requested_by: str
+    created_at: datetime
+    tables: int
+    columns: int
+    classified: int
+    pending: int
+    approved: int
+    backup_ready: bool
+    result: str
+    result_at: Optional[datetime]
+    rows_updated: Optional[int]
+
+
+def _progress_out(progress: JobProgress) -> JobProgressOut:
+    return JobProgressOut(**vars(progress))
+
+
+def _visible_to(user: User) -> str | None:
+    """Ordinary users see their own jobs; administrators see all."""
+    return None if user.role == "admin" else user.id
+
+
+@router.get("/jobs", response_model=list[JobProgressOut])
+def list_jobs(
+    limit: int = Query(default=50, ge=1, le=200), user: User = Depends(get_current_user)
+) -> list[JobProgressOut]:
+    """Read-only history: recent jobs, newest first, and how each ended."""
+    session = session_scope()
+    try:
+        jobs = ProgressReader(session).recent(owner_id=_visible_to(user), limit=limit)
+        return [_progress_out(job) for job in jobs]
+    finally:
+        session.close()
+
+
+@router.get("/jobs/{job_id}/progress", response_model=JobProgressOut)
+def get_progress(job_id: str, user: User = Depends(get_current_user)) -> JobProgressOut:
+    """Which steps of this job were really carried out."""
+    session = session_scope()
+    try:
+        progress = ProgressReader(session).for_job(job_id, owner_id=_visible_to(user))
+        if progress is None:
+            raise HTTPException(status_code=404, detail=f"Job {job_id!r} not found.")
+        return _progress_out(progress)
+    finally:
+        session.close()
 
 
 @router.get("/jobs/{job_id}", response_model=WorkflowStateOut)
@@ -67,7 +120,7 @@ def transition(
         try:
             st = orch.transition(job_id, to, note=req.note)
         except WorkflowError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise ApiError(409, "illegal_transition", str(exc)) from exc
     finally:
         session.close()
     return TransitionResponse(ok=True, state=_to_out(st))

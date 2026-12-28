@@ -22,6 +22,7 @@ done
 # makes a fresh database usable without a separate manual step. The
 # compose stack brings the database up first via ``depends_on``.
 if [ -f /app/alembic.ini ]; then
+    python -m app.database.ensure
     echo "[entrypoint] Applying database migrations (alembic upgrade head)..."
     alembic upgrade head
 fi

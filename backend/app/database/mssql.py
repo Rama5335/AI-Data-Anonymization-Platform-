@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import URL
 
+from app.security.redaction import redact_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -36,7 +38,9 @@ class MssqlDiscoveryClient:
             )
             logger.info("SQLAlchemy engine created successfully")
         except Exception as e:
-            logger.error(f"Failed to create engine: {type(e).__name__}: {str(e)[:100]}")
+            logger.error(
+                f"Failed to create engine: {type(e).__name__}: {redact_text(str(e))[:100]}"
+            )
             raise
 
     def test_connection(self) -> None:
@@ -47,7 +51,7 @@ class MssqlDiscoveryClient:
                 connection.execute(text("SELECT 1"))
             logger.info("Connection test successful")
         except Exception as e:
-            logger.error(f"Connection test failed: {type(e).__name__}: {str(e)[:200]}")
+            logger.error(f"Connection test failed: {type(e).__name__}: {redact_text(str(e))[:200]}")
             raise
 
     def list_databases(self) -> list[str]:
@@ -62,7 +66,12 @@ class MssqlDiscoveryClient:
     def list_schemas(self) -> list[str]:
         """Return user-defined schemas from the selected database."""
         return self._scalar_list(
-            text("SELECT [name] FROM sys.schemas WHERE [principal_id] <> 1 ORDER BY [name]")
+            # Ids from 16384 are the fixed database roles (db_owner, ...). The
+            # owner is no criterion: dbo owns ``dbo`` and most user schemas.
+            text(
+                "SELECT [name] FROM sys.schemas WHERE [schema_id] < 16384 "
+                "AND [name] NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') ORDER BY [name]"
+            )
         )
 
     def list_objects(self, object_type: str) -> list[DatabaseObject]:

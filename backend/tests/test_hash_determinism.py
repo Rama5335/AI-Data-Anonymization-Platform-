@@ -71,9 +71,7 @@ def test_salt_is_encrypted_at_rest(test_env):
         server = Server(name="s", host="h", port=1433, auth_type="sql")
         session.add(server)
         session.flush()
-        conn = Connection(
-            server_id=server.id, database_name="d", encrypted_connection_string="!x"
-        )
+        conn = Connection(server_id=server.id, database_name="d", encrypted_connection_string="!x")
         session.add(conn)
         session.flush()
         job = Job(
@@ -90,9 +88,7 @@ def test_salt_is_encrypted_at_rest(test_env):
         orch.prepare(job_id)
 
         # Check the MaskingJob record
-        masking_job = (
-            session.query(MaskingJob).filter_by(job_id=job_id).one()
-        )
+        masking_job = session.query(MaskingJob).filter_by(job_id=job_id).one()
         # Salt should be encrypted (binary blob, not plaintext)
         assert isinstance(masking_job.salt_encrypted, bytes)
         assert len(masking_job.salt_encrypted) > 32  # Fernet adds overhead
@@ -108,9 +104,7 @@ def test_salt_persists_across_load_calls(test_env):
         server = Server(name="s", host="h", port=1433, auth_type="sql")
         session.add(server)
         session.flush()
-        conn = Connection(
-            server_id=server.id, database_name="d", encrypted_connection_string="!x"
-        )
+        conn = Connection(server_id=server.id, database_name="d", encrypted_connection_string="!x")
         session.add(conn)
         session.flush()
         job = Job(
@@ -141,25 +135,25 @@ def test_salt_persists_across_load_calls(test_env):
 def test_hash_deterministic_within_job(test_env):
     """Same value produces same hash within a job."""
     ctx = MaskingContext("job1", generate_salt(), generate_token_key())
-    
+
     # Hash the same value multiple times
     h1 = mask_value("123-45-6789", "Hash", "NationalID", ctx)
     h2 = mask_value("123-45-6789", "Hash", "NationalID", ctx)
     h3 = mask_value("123-45-6789", "Hash", "NationalID", ctx)
-    
+
     assert h1 == h2 == h3
 
 
 def test_hash_differs_across_jobs(test_env):
     """Same value produces different hash in different jobs."""
     value = "ABC-123-XYZ"
-    
+
     ctx1 = MaskingContext("job1", generate_salt(), generate_token_key())
     ctx2 = MaskingContext("job2", generate_salt(), generate_token_key())
-    
+
     h1 = mask_value(value, "Hash", "NationalID", ctx1)
     h2 = mask_value(value, "Hash", "NationalID", ctx2)
-    
+
     # Different salts = different hashes
     assert h1 != h2
 
@@ -168,16 +162,16 @@ def test_hash_deterministic_across_simulated_batches(test_env):
     """Hash is deterministic even when called in separate batch operations."""
     salt = generate_salt()
     token_key = generate_token_key()
-    
+
     # Simulate batch 1
     ctx_batch1 = MaskingContext("job1", salt, token_key)
     value1 = "NATIONAL-ID-001"
     hash_batch1 = mask_value(value1, "Hash", "NationalID", ctx_batch1)
-    
+
     # Simulate batch 2 with same salt/key (same job)
     ctx_batch2 = MaskingContext("job1", salt, token_key)
     hash_batch2 = mask_value(value1, "Hash", "NationalID", ctx_batch2)
-    
+
     # Must be identical across batches
     assert hash_batch1 == hash_batch2
 
@@ -190,31 +184,31 @@ def test_hash_deterministic_across_simulated_batches(test_env):
 def test_pk_fk_hash_consistency(test_env):
     """PK and FK get the same hash for the same value."""
     ctx = MaskingContext("job1", generate_salt(), generate_token_key())
-    
+
     customer_id = 42
-    
+
     # Hash as PK
     pk_hash = mask_value(customer_id, "Hash", "CustomerId", ctx)
-    
+
     # Hash as FK (same column name, should use cache)
     fk_hash = mask_value(customer_id, "Hash", "CustomerId", ctx)
-    
+
     assert pk_hash == fk_hash
 
 
 def test_pk_fk_same_value_same_hash_for_referential_integrity(test_env):
     """Same value produces same hash regardless of column name (for PK/FK integrity).
-    
+
     The cache key includes the column name to optimize lookups, but the actual
     hash is deterministic based only on value + salt, ensuring PK/FK consistency.
     """
     ctx = MaskingContext("job1", generate_salt(), generate_token_key())
-    
+
     value = 123
-    
+
     h1 = mask_value(value, "Hash", "Id", ctx)
     h2 = mask_value(value, "Hash", "CustomerId", ctx)
-    
+
     # Same value = same hash (critical for PK/FK referential integrity)
     # The column name is used for cache organization but not in the hash itself
     assert h1 == h2
@@ -228,7 +222,7 @@ def test_pk_fk_same_value_same_hash_for_referential_integrity(test_env):
 def test_hash_output_fits_nvarchar_30(test_env):
     """Hash output is exactly 30 characters."""
     ctx = MaskingContext("job1", generate_salt(), generate_token_key())
-    
+
     test_values = [
         "123-45-6789",
         "ABC-123-DEF-456",
@@ -237,7 +231,7 @@ def test_hash_output_fits_nvarchar_30(test_env):
         "a",
         "X" * 1000,  # Very long input
     ]
-    
+
     for value in test_values:
         hashed = mask_value(value, "Hash", "NationalID", ctx)
         assert len(hashed) == 30, f"Hash of {value!r} has length {len(hashed)}, expected 30"
@@ -248,12 +242,12 @@ def test_hash_output_fits_nvarchar_30(test_env):
 def test_hash_collision_resistance(test_env):
     """Different inputs produce different hashes (within reason)."""
     ctx = MaskingContext("job1", generate_salt(), generate_token_key())
-    
+
     hashes = set()
     for i in range(1000):
         hashed = mask_value(f"VALUE_{i}", "Hash", "NationalID", ctx)
         hashes.add(hashed)
-    
+
     # With 1000 unique inputs, we should have 1000 unique hashes
     # (collision probability is astronomically low with 120 bits)
     assert len(hashes) == 1000
@@ -273,9 +267,7 @@ def test_orchestrator_hash_across_pk_fk(test_env):
         server = Server(name="s", host="h", port=1433, auth_type="sql")
         session.add(server)
         session.flush()
-        conn = Connection(
-            server_id=server.id, database_name="d", encrypted_connection_string="!x"
-        )
+        conn = Connection(server_id=server.id, database_name="d", encrypted_connection_string="!x")
         session.add(conn)
         session.flush()
         job = Job(

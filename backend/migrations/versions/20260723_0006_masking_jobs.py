@@ -30,10 +30,10 @@ def upgrade() -> None:
         "token_vault",
         sa.Column("id", sa.String(length=36), primary_key=True),
         sa.Column("job_id", sa.String(36), sa.ForeignKey("jobs.id"), nullable=False),
-        sa.Column("table_name", sa.String(length=128), nullable=False),
-        sa.Column("column_name", sa.String(length=128), nullable=False),
+        sa.Column("table_name", sa.Unicode(length=128), nullable=False),
+        sa.Column("column_name", sa.Unicode(length=128), nullable=False),
         sa.Column("tokenized_value", sa.String(length=128), nullable=False),
-        sa.Column("original_value", sa.Text(), nullable=False),
+        sa.Column("original_value", sa.UnicodeText(), nullable=False),
         sa.UniqueConstraint(
             "job_id",
             "table_name",

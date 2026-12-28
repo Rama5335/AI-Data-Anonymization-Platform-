@@ -20,6 +20,7 @@ pattern as the discovery endpoints (no persisted credentials).
 from datetime import datetime
 from typing import Any
 
+import pyodbc
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -32,8 +33,10 @@ from app.agents.safe_update import (
     UpdateResult,
     _is_under_backup_dir,
 )
+from app.api.errors import ApiError, driver_error, invalid_connection
 from app.core.config import get_settings
 from app.database.session import session_scope
+from app.database.url import build_odbc_string
 from app.models.entities import User
 from app.schemas.discovery import ConnectionDetails
 from app.security.deps import get_current_user, require_role
@@ -73,24 +76,23 @@ class ApplyResponse(BaseModel):
 def _odbc_conn_str(details: ConnectionDetails) -> str:
     """Build a plain ODBC connection string for ``pyodbc.connect``.
 
-    ``pyodbc`` cannot parse a SQLAlchemy URL string, so we build a
-    DSN-style string exactly like the backup agent does.
+    ``pyodbc`` cannot parse a SQLAlchemy URL string.
     """
-    server = details.host if details.auth_type == "windows" and details.port == 1433 else f"{details.host},{details.port}"
-    auth = (
-        "Trusted_Connection=yes;"
-        if details.auth_type == "windows"
-        else f"UID={details.username};PWD={details.password.get_secret_value()};"
-    )
-    return (
-        f"DRIVER={{{details.driver}}};"
-        f"SERVER={server};"
-        f"{auth}"
-        f"DATABASE={details.database or 'master'};"
-        f"Encrypt={'yes' if details.encrypt else 'no'};"
-        f"TrustServerCertificate={'yes' if details.trust_server_certificate else 'no'};"
-        f"Connection Timeout={details.timeout_seconds};"
-    )
+    try:
+        return build_odbc_string(details, database=details.database or "master")
+    except ValueError as exc:
+        raise invalid_connection(exc) from exc
+
+
+def _update_error(exc: UpdateError) -> HTTPException:
+    """Keep our own gate messages; hide driver text behind a safe one."""
+    if isinstance(exc.__cause__, pyodbc.Error):
+        return driver_error(
+            exc,
+            fallback_code="update_failed",
+            fallback_detail="The update failed and was rolled back.",
+        )
+    return ApiError(409, exc.code, redact_text(str(exc)))
 
 
 @router.post("/plan", response_model=PlanResponse)
@@ -107,7 +109,9 @@ def plan_update(req: PlanRequest, user: User = Depends(get_current_user)) -> Pla
                 user_id=user.id,
             )
         except UpdateError as exc:
-            raise HTTPException(status_code=409, detail=redact_text(str(exc))) from exc
+            raise _update_error(exc) from exc
+        except pyodbc.Error as exc:
+            raise driver_error(exc) from exc
         return PlanResponse(
             job_id=req.job_id,
             plans=[_plan_to_dict(p) for p in plans],
@@ -134,7 +138,9 @@ def apply_update(req: ApplyRequest, user: User = Depends(require_role("admin")))
                 user_id=user.id,
             )
         except UpdateError as exc:
-            raise HTTPException(status_code=409, detail=redact_text(str(exc))) from exc
+            raise _update_error(exc) from exc
+        except pyodbc.Error as exc:
+            raise driver_error(exc) from exc
         return ApplyResponse(
             job_id=req.job_id,
             results=[_result_to_dict(r) for r in results],
@@ -225,29 +231,31 @@ def _verify_restorable_backup(backup_path: str, database: str) -> str | None:
 
     path = _normalize_backup_path(backup_path)
     if not _is_under_backup_dir(path):
-        raise HTTPException(
-            status_code=422,
-            detail="backup_path is not under the configured backup directory.",
+        raise ApiError(
+            422,
+            "backup_outside_backup_dir",
+            "backup_path is not under the configured backup directory.",
         )
     with session_scope() as session:
         record = session.execute(
             select(BackupRecord).where(BackupRecord.backup_path == path)
         ).scalar_one_or_none()
     if record is None:
-        raise HTTPException(
-            status_code=409,
-            detail="No backup metadata is recorded for this path; the backup was "
+        raise ApiError(
+            409,
+            "backup_record_missing",
+            "No backup metadata is recorded for this path; the backup was "
             "not created or verified by this platform.",
         )
     if not record.verified:
-        raise HTTPException(
-            status_code=409,
-            detail="The backup for this path is not verified; restoration is refused.",
+        raise ApiError(
+            409,
+            "backup_unverified",
+            "The backup for this path is not verified; restoration is refused.",
         )
     if record.database_name != database:
-        raise HTTPException(
-            status_code=409,
-            detail="The verified backup belongs to a different database.",
+        raise ApiError(
+            409, "backup_database_mismatch", "The verified backup belongs to a different database."
         )
     return record.job_id
 
@@ -272,15 +280,20 @@ def rollback_from_backup(
     import re
     import time
 
-    import pyodbc
-
     db = req.database
     if not db:
-        raise HTTPException(status_code=422, detail="database is required for rollback.")
+        raise ApiError(422, "database_required", "database is required for rollback.")
 
     _UNSAFE = re.compile(r"[^\w\s.\-_]")
     if _UNSAFE.search(db):
-        raise HTTPException(status_code=422, detail=f"Unsafe database name: {db!r}")
+        raise ApiError(422, "unsafe_identifier", f"Unsafe database name: {db!r}")
+
+    # RESTORE needs exclusive access, so connect to ``master`` rather than
+    # to the database being restored.
+    try:
+        conn_str = build_odbc_string(req.connection, database="master")
+    except ValueError as exc:
+        raise invalid_connection(exc) from exc
 
     job_id = _verify_restorable_backup(req.backup_path, db)
     _audit_rollback(
@@ -300,21 +313,6 @@ def rollback_from_backup(
     safe_path = server_path.replace("'", "''")
     safe_db = db.replace("'", "''")
 
-    server = req.connection.host if req.connection.auth_type == "windows" and req.connection.port == 1433 else f"{req.connection.host},{req.connection.port}"
-    auth = (
-        "Trusted_Connection=yes;"
-        if req.connection.auth_type == "windows"
-        else f"UID={req.connection.username};PWD={req.connection.password.get_secret_value()};"
-    )
-    conn_str = (
-        f"DRIVER={{{req.connection.driver}}};"
-        f"SERVER={server};"
-        f"{auth}"
-        f"Encrypt={'yes' if req.connection.encrypt else 'no'};"
-        f"TrustServerCertificate={'yes' if req.connection.trust_server_certificate else 'no'};"
-        f"Connection Timeout={req.connection.timeout_seconds};"
-    )
-
     try:
         conn = pyodbc.connect(conn_str, autocommit=True, timeout=req.connection.timeout_seconds)
     except pyodbc.Error as exc:
@@ -326,10 +324,7 @@ def rollback_from_backup(
             job_id=job_id,
             details={"database": db, "stage": "connect", "error": str(exc)},
         )
-        raise HTTPException(
-            status_code=503,
-            detail=redact_text(f"Cannot connect for rollback: {exc}"),
-        ) from exc
+        raise driver_error(exc) from exc
 
     started = time.monotonic()
     try:
@@ -363,9 +358,10 @@ def rollback_from_backup(
             job_id=job_id,
             details={"database": db, "stage": "restore", "error": str(exc)},
         )
-        raise HTTPException(
-            status_code=503,
-            detail=redact_text(f"RESTORE DATABASE failed: {exc}"),
+        raise driver_error(
+            exc,
+            fallback_code="restore_failed",
+            fallback_detail="The database could not be restored from the backup.",
         ) from exc
     finally:
         conn.close()

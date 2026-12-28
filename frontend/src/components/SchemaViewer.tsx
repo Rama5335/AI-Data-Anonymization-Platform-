@@ -7,6 +7,9 @@ import type {
   SampleResultResponse,
 } from "../lib/types";
 import { api } from "../lib/api";
+import { label, objectTypeLabel, t } from "../lib/messages";
+import { ErrorBox } from "./ErrorBox";
+import { Prerequisite } from "./Prerequisite";
 
 type Props = {
   tables: DiscoveredTableOut[];
@@ -34,8 +37,8 @@ const SENSITIVE = new Set([
   "Company Name",
 ]);
 
-function isObjectType(t: DiscoveredTableOut["object_type"]): boolean {
-  return t.toUpperCase() === "BASE TABLE";
+function isObjectType(type: DiscoveredTableOut["object_type"]): boolean {
+  return type.toUpperCase() === "BASE TABLE";
 }
 
 function tableKey(schemaName: string, tableName: string): string {
@@ -85,8 +88,8 @@ function ClassificationPanel({
 }) {
   if (state.kind === "error") {
     return (
-      <div className="hairline-t px-4 py-3 text-[10px] font-mono text-flag">
-        {state.message}
+      <div className="hairline-t">
+        <ErrorBox message={state.message} />
       </div>
     );
   }
@@ -96,63 +99,54 @@ function ClassificationPanel({
   if (rows.length === 0) {
     return (
       <div className="hairline-t px-4 py-3 text-[10px] font-mono text-mute">
-        No classification results yet.
+        {t("classification_none")}
       </div>
     );
   }
   return (
     <div className="hairline-t">
-      <div className="px-4 py-2 hairline-b flex items-center gap-3 text-[10px] font-mono uppercase tracking-wider text-mute">
-        <span>classification</span>
-        <span>
-          <span className="text-ink">
-            {rows.filter((r) => r.ok).length}
-          </span>{" "}
-          ok
-        </span>
-        <span>
-          <span className="text-flag">
-            {rows.filter((r) => !r.ok).length}
-          </span>{" "}
-          failed
-        </span>
-        <span className="ml-auto text-mute">sensitivity · confidence · strategy</span>
+      <div className="px-4 py-2 hairline-b flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono uppercase tracking-wider text-mute">
+        <span>{t("classification")}</span>
+        <span>{t("classification_ok", { n: rows.filter((r) => r.ok).length })}</span>
+        <span>{t("classification_bad", { n: rows.filter((r) => !r.ok).length })}</span>
       </div>
-      <table className="w-full font-mono text-xs">
-        <thead>
-          <tr className="text-left text-mute">
-            <th className="px-4 py-2 font-normal">column</th>
-            <th className="px-2 py-2 font-normal">sensitivity</th>
-            <th className="px-2 py-2 font-normal w-20">conf</th>
-            <th className="px-2 py-2 font-normal">strategy</th>
-            <th className="px-2 py-2 font-normal">reasoning</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id} className="hairline-t">
-              <td className="px-4 py-2 text-ink">{r.column_name}</td>
-              <td className="px-2 py-2">
-                <span className={sensitivityPill(r.sensitivity)}>
-                  {r.sensitivity}
-                </span>
-                {r.attempts > 1 ? (
-                  <span className="ml-2 text-[9px] text-mute">
-                    ×{r.attempts}
-                  </span>
-                ) : null}
-              </td>
-              <td className="px-2 py-2 text-ink">
-                {(r.confidence * 100).toFixed(0)}%
-              </td>
-              <td className="px-2 py-2 text-ink">{r.suggested_strategy}</td>
-              <td className="px-2 py-2 text-mute truncate max-w-[28rem]">
-                {r.ok ? r.reasoning : `error: ${r.error}`}
-              </td>
+      <div className="overflow-x-auto">
+        <table className="w-full font-mono text-xs">
+          <thead>
+            <tr className="text-left text-mute">
+              <th className="px-4 py-2 font-normal">{t("column")}</th>
+              <th className="px-2 py-2 font-normal">{t("sensitivity")}</th>
+              <th className="px-2 py-2 font-normal w-20">{t("confidence")}</th>
+              <th className="px-2 py-2 font-normal">{t("strategy")}</th>
+              <th className="px-2 py-2 font-normal">{t("reasoning")}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} className="hairline-t">
+                <td className="px-4 py-2 text-ink">{r.column_name}</td>
+                <td className="px-2 py-2">
+                  <span className={sensitivityPill(r.sensitivity)}>
+                    {label("sensitivity", r.sensitivity)}
+                  </span>
+                  {r.attempts > 1 ? (
+                    <span className="ml-2 text-[9px] text-mute">
+                      ×{r.attempts}
+                    </span>
+                  ) : null}
+                </td>
+                <td className="px-2 py-2 text-ink">
+                  {(r.confidence * 100).toFixed(0)}%
+                </td>
+                <td className="px-2 py-2 text-ink">{label("strategy", r.suggested_strategy)}</td>
+                <td className="px-2 py-2 text-mute truncate max-w-[28rem]">
+                  {r.ok ? r.reasoning : t("classification_row_failed")}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -160,44 +154,45 @@ function ClassificationPanel({
 function SampleTable({ data }: { data: SampleResultResponse }) {
   return (
     <div className="hairline-t">
-      <div className="px-4 py-2 hairline-b flex items-center gap-3 text-[10px] font-mono uppercase tracking-wider text-mute">
-        <span>sample</span>
+      <div className="px-4 py-2 hairline-b flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono uppercase tracking-wider text-mute">
+        <span>{t("sample")}</span>
         <span>
-          <span className="text-ink">{data.row_count}</span> row
-          {data.row_count === 1 ? "" : "s"}
+          {t("sample_row_count", { n: data.row_count })}
         </span>
         <span>
-          cap <span className="text-ink">{data.max_bytes_per_value}</span>b
+          {t("sample_limit", { n: data.max_bytes_per_value })}
         </span>
-        {data.cached ? <span className="text-accent">cached</span> : <span>fresh</span>}
+        {data.cached ? <span className="text-accent">{t("sample_cached")}</span> : <span>{t("sample_fresh")}</span>}
         <span className="ml-auto text-mute">
-          click ⏷ for original byte length
+          {t("sample_truncated_note")}
         </span>
       </div>
-      <table className="w-full font-mono text-xs">
-        <thead>
-          <tr className="text-left text-mute">
-            <th className="px-4 py-2 font-normal w-8">#</th>
-            {data.sampled_columns.map((c) => (
-              <th key={c} className="px-2 py-2 font-normal">
-                {c}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {data.rows.map((row, i) => (
-            <tr key={i} className="hairline-t">
-              <td className="px-4 py-2 text-mute">{i + 1}</td>
+      <div className="overflow-x-auto">
+        <table className="w-full font-mono text-xs">
+          <thead>
+            <tr className="text-left text-mute">
+              <th className="px-4 py-2 font-normal w-8">#</th>
               {data.sampled_columns.map((c) => (
-                <td key={c} className="px-2 py-2 align-top max-w-[20rem]">
-                  <CellDisplay cell={row[c]} />
-                </td>
+                <th key={c} className="px-2 py-2 font-normal">
+                  {c}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {data.rows.map((row, i) => (
+              <tr key={i} className="hairline-t">
+                <td className="px-4 py-2 text-mute">{i + 1}</td>
+                {data.sampled_columns.map((c) => (
+                  <td key={c} className="px-2 py-2 align-top max-w-[20rem]">
+                    <CellDisplay cell={row[c]} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -227,7 +222,7 @@ function TableRow({
   return (
     <article className="hairline">
       <header
-        className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-paper"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 cursor-pointer hover:bg-paper"
         onClick={() => setOpen((v) => !v)}
       >
         <span className="font-mono text-[11px] text-mute w-4 text-center">
@@ -238,25 +233,25 @@ function TableRow({
           {table.table_name}
         </span>
         <span className="text-[10px] font-mono uppercase tracking-wider text-mute">
-          {table.object_type}
+          {objectTypeLabel(table.object_type)}
         </span>
-        <span className="ml-auto flex items-center gap-3 text-[11px] font-mono text-mute">
+        <span className="ml-auto flex flex-wrap items-center gap-x-3 text-[11px] font-mono text-mute">
           <span>
-            <span className="text-ink">{table.columns.length}</span> cols
+            <span className="text-ink">{table.columns.length}</span> {t("short_columns")}
           </span>
           {fks.length > 0 ? (
             <span>
-              <span className="text-flag">{fks.length}</span> fk
+              <span className="text-flag">{fks.length}</span> {t("short_fk")}
             </span>
           ) : null}
           {indexes.length > 0 ? (
             <span>
-              <span className="text-ink">{indexes.length}</span> idx
+              <span className="text-ink">{indexes.length}</span> {t("short_indexes")}
             </span>
           ) : null}
           {constraints.length > 0 ? (
             <span>
-              <span className="text-ink">{constraints.length}</span> con
+              <span className="text-ink">{constraints.length}</span> {t("short_constraints")}
             </span>
           ) : null}
         </span>
@@ -264,48 +259,50 @@ function TableRow({
 
       {open ? (
         <div className="hairline-t">
-          <table className="w-full font-mono text-xs">
-            <thead>
-              <tr className="text-left text-mute">
-                <th className="px-4 py-2 font-normal w-8">#</th>
-                <th className="px-2 py-2 font-normal">column</th>
-                <th className="px-2 py-2 font-normal">type</th>
-                <th className="px-2 py-2 font-normal w-20">null</th>
-                <th className="px-2 py-2 font-normal">flags</th>
-                <th className="px-4 py-2 font-normal">default</th>
-              </tr>
-            </thead>
-            <tbody>
-              {table.columns.map((c) => (
-                <tr key={c.name} className="hairline-t">
-                  <td className="px-4 py-2 text-mute">{c.ordinal_position}</td>
-                  <td className="px-2 py-2 text-ink">{c.name}</td>
-                  <td className="px-2 py-2 text-ink">{formatType(c)}</td>
-                  <td className="px-2 py-2">
-                    {c.is_nullable ? (
-                      <span className="pill-nullable">null</span>
-                    ) : (
-                      <span className="pill-not-null">not null</span>
-                    )}
-                  </td>
-                  <td className="px-2 py-2 space-x-1">
-                    {c.is_primary_key ? <span className="pill-pk">PK</span> : null}
-                    {fkColumnNames.has(c.name) ? (
-                      <span className="pill-fk">FK</span>
-                    ) : null}
-                  </td>
-                  <td className="px-4 py-2 text-mute truncate max-w-[14rem]">
-                    {c.column_default ?? ""}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full font-mono text-xs">
+              <thead>
+                <tr className="text-left text-mute">
+                  <th className="px-4 py-2 font-normal w-8">#</th>
+                  <th className="px-2 py-2 font-normal">{t("column")}</th>
+                  <th className="px-2 py-2 font-normal">{t("col_type")}</th>
+                  <th className="px-2 py-2 font-normal w-20">{t("col_null")}</th>
+                  <th className="px-2 py-2 font-normal">{t("col_flags")}</th>
+                  <th className="px-4 py-2 font-normal">{t("col_default")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {table.columns.map((c) => (
+                  <tr key={c.name} className="hairline-t">
+                    <td className="px-4 py-2 text-mute">{c.ordinal_position}</td>
+                    <td className="px-2 py-2 text-ink">{c.name}</td>
+                    <td className="px-2 py-2 text-ink">{formatType(c)}</td>
+                    <td className="px-2 py-2">
+                      {c.is_nullable ? (
+                        <span className="pill-nullable">{t("nullable")}</span>
+                      ) : (
+                        <span className="pill-not-null">{t("not_null")}</span>
+                      )}
+                    </td>
+                    <td className="px-2 py-2 space-x-1">
+                      {c.is_primary_key ? <span className="pill-pk">PK</span> : null}
+                      {fkColumnNames.has(c.name) ? (
+                        <span className="pill-fk">FK</span>
+                      ) : null}
+                    </td>
+                    <td className="px-4 py-2 text-mute truncate max-w-[14rem]">
+                      {c.column_default ?? ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
           {fks.length > 0 ? (
             <div className="hairline-t px-4 py-3">
               <p className="text-[10px] font-mono uppercase tracking-wider text-mute mb-2">
-                foreign keys
+                {t("foreign_keys")}
               </p>
               <ul className="font-mono text-xs space-y-0.5">
                 {fks.map((fk) => (
@@ -325,7 +322,7 @@ function TableRow({
           {indexes.length > 0 ? (
             <div className="hairline-t px-4 py-3">
               <p className="text-[10px] font-mono uppercase tracking-wider text-mute mb-2">
-                indexes (non-primary)
+                {t("indexes")}
               </p>
               <ul className="font-mono text-xs space-y-0.5">
                 {uniqueIndexes.map((idx) => (
@@ -355,7 +352,7 @@ function TableRow({
           {constraints.length > 0 ? (
             <div className="hairline-t px-4 py-3">
               <p className="text-[10px] font-mono uppercase tracking-wider text-mute mb-2">
-                constraints
+                {t("constraints")}
               </p>
               <ul className="font-mono text-xs space-y-0.5">
                 {constraints.map((c) => (
@@ -376,7 +373,7 @@ function TableRow({
               disabled={!sampleable}
               className="btn btn-accent"
             >
-              Sample {ROW_COUNT} rows
+              {t("sample_rows", { n: ROW_COUNT })}
             </button>
             <button
               type="button"
@@ -388,11 +385,11 @@ function TableRow({
               className="btn"
             >
               {classifyState.kind === "loading"
-                ? "Classifying…"
-                : "Classify columns"}
+                ? t("classifying")
+                : t("classify_columns")}
             </button>
             <span className="text-[10px] font-mono text-mute">
-              cap {MAX_BYTES} bytes · sensitivity · strategy
+              {t("sample_limit", { n: MAX_BYTES })}
             </span>
           </div>
 
@@ -429,6 +426,7 @@ export function SchemaViewer({
   const [classifications, setClassifications] = useState<Record<string, ClassificationResultOut[]>>({});
   const [classifyStates, setClassifyStates] = useState<Record<string, ClassifyState>>({});
   const [classifyAllState, setClassifyAllState] = useState<"idle" | "loading" | "done">("idle");
+  const [classifyAllError, setClassifyAllError] = useState<string | null>(null);
   const [reportData, setReportData] = useState<{ total: number; sensitive: number; nonSensitive: number } | null>(null);
   const [, startTransition] = useTransition();
 
@@ -450,13 +448,7 @@ export function SchemaViewer({
   }, [jobId]);
 
   if (tables.length === 0) {
-    return (
-      <div className="hairline p-8 text-center font-mono text-sm text-mute">
-        {jobId
-          ? "No tables discovered for this job."
-          : "Run a discovery to see schema metadata."}
-      </div>
-    );
+    return <Prerequisite title="tab_schema" text={jobId ? "schema_none" : "schema_run_first"} />;
   }
 
   function handleSample(table_id: string, e: React.MouseEvent) {
@@ -509,6 +501,7 @@ export function SchemaViewer({
   function handleClassifyAll() {
     if (!jobId) return;
     setClassifyAllState("loading");
+    setClassifyAllError(null);
     api
       .classifyJob(jobId, 3)
       .then((res) => {
@@ -525,23 +518,28 @@ export function SchemaViewer({
           setReportData({ total: res.results.length, sensitive, nonSensitive: res.results.length - sensitive });
         });
       })
-      .catch(() => {
+      .catch((err) => {
         setClassifyAllState("idle");
+        setClassifyAllError((err as Error).message);
       });
   }
 
   return (
     <div className="space-y-2">
-      <header className="flex items-center gap-3 hairline-b pb-3">
-        <p className="font-display text-lg leading-none text-ink">Schema</p>
+      <header className="flex flex-wrap items-center gap-3 hairline-b pb-3">
+        <p className="font-display text-lg leading-none text-ink">{t("schema")}</p>
         <p className="text-xs text-mute">
-          {tables.length} table{tables.length === 1 ? "" : "s"} · job{" "}
-          <span className="font-mono text-ink">{jobId?.slice(0, 8) ?? "—"}</span>
+          {t("schema_table_count", { n: tables.length })} ·{" "}
+          {t("job_ref", { id: jobId?.slice(0, 8) ?? "—" })}
         </p>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {reportData ? (
             <span className="text-[10px] font-mono text-mute">
-              {reportData.total} columns · {reportData.sensitive} sensitive · {reportData.nonSensitive} non-sensitive
+              {t("classify_summary", {
+                total: reportData.total,
+                sensitive: reportData.sensitive,
+                other: reportData.nonSensitive,
+              })}
             </span>
           ) : null}
           <button
@@ -550,33 +548,34 @@ export function SchemaViewer({
             disabled={!jobId || classifyAllState === "loading"}
             onClick={handleClassifyAll}
           >
-            {classifyAllState === "loading" ? "Classifying..." : classifyAllState === "done" ? "Classify Again" : "Classify All"}
+            {classifyAllState === "loading" ? t("classifying") : classifyAllState === "done" ? t("classify_again") : t("classify_all")}
           </button>
           <p className="text-[10px] font-mono uppercase tracking-wider text-mute">
-            click a row to expand
+            {t("schema_expand")}
           </p>
         </div>
       </header>
-      {tables.map((t) => {
-        const key = tableKey(t.schema_name, t.table_name);
-        const sample = samples[t.id];
+      <ErrorBox message={classifyAllError} />
+      {tables.map((table) => {
+        const key = tableKey(table.schema_name, table.table_name);
+        const sample = samples[table.id];
         const classifyState = classifyStates[key] ?? { kind: "idle" };
         return (
-          <div key={t.id}>
+          <div key={table.id}>
             <TableRowWithSample
-              table={t}
+              table={table}
               classifications={classifications[key] ?? []}
               classifyState={classifyState}
-              onClassify={() => handleClassify(t)}
-              onSample={(e) => handleSample(t.id, e)}
+              onClassify={() => handleClassify(table)}
+              onSample={(e) => handleSample(table.id, e)}
             />
             {sample && "row_count" in sample ? (
               <div className="ml-4 mr-4">
                 <SampleTable data={sample} />
               </div>
             ) : sample && "error" in sample ? (
-              <div className="ml-4 mr-4 hairline p-3 text-[11px] font-mono text-flag">
-                Sampling error: {(sample as { error: string }).error}
+              <div className="ml-4 mr-4">
+                <ErrorBox message={t("sample_error", { error: sample.error })} />
               </div>
             ) : null}
           </div>

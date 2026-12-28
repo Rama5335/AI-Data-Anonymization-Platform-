@@ -34,6 +34,19 @@ open http://127.0.0.1:5173
 pwsh backend/scripts/validate_phase*.ps1
 ```
 
+### Notes on SQL Server
+
+* The backend creates its own metadata database (`anonymizer_app`) on the
+  first start if it does not exist. No other database is created.
+* `MSSQL_SA_PASSWORD` becomes part of a URL. Use letters, digits and `!`, `-`,
+  `_` or `.`; characters such as `@`, `:`, `/`, `#` and `%` break the URL.
+* In the app's connection form, use the host `mssql`. Inside the backend
+  container, `127.0.0.1` is the container itself.
+* Metadata databases created before December 2026 store names as `VARCHAR`,
+  which cannot hold `ğ`, `ı`, `İ` or `ş`. To get the current column types,
+  start with a new metadata database. **This deletes the app's users, jobs and
+  audit log**, and in this compose file every database in the `mssql` volume.
+
 ## Port policy (per `implement_plan.md` §15)
 
 All four services are bound to `127.0.0.1` by default. The platform

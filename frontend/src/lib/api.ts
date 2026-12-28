@@ -1,7 +1,9 @@
 import type {
   ApprovalDecisionRequest,
   ApprovalOut,
+  AuditFilters,
   AuditList,
+  AuthUser,
   BackupList,
   BackupResult,
   ClassificationReport,
@@ -11,6 +13,7 @@ import type {
   CreateUserRequest,
   DiscoveredTableOut,
   JobClassificationResponse,
+  JobProgress,
   JobSchemaResponse,
   LoginRequest,
   LoginResponse,
@@ -27,6 +30,8 @@ import type {
   UpdateResult,
   WorkflowState,
 } from "./types";
+import { isMessageKey, t } from "./messages";
+import type { MessageKey } from "./messages";
 
 // All API requests go through the Nginx proxy.
 const API_BASE = "/api";
@@ -35,79 +40,181 @@ function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
 }
 
-// JWT is kept in memory only.
+// The short-lived access token is kept in memory only. The browser keeps the
+// session itself in an HttpOnly cookie that scripts cannot read.
 let authToken: string | null = null;
+let sessionUserId: string | null = null;
 
-export function setAuthToken(token: string | null): void {
-  authToken = token;
-}
-
-export function getAuthToken(): string | null {
-  return authToken;
+export function setSession(session: LoginResponse | null): void {
+  authToken = session?.access_token ?? null;
+  sessionUserId = session?.user.id ?? null;
 }
 
 function authHeaders(): Record<string, string> {
   return authToken ? { authorization: `Bearer ${authToken}` } : {};
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const resp = await fetch(apiUrl(path), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...authHeaders(),
-    },
-    body: JSON.stringify(body),
+/** A failed request. ``message`` is always safe to show to the user. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+// Called once when the server no longer accepts the current token.
+let onSessionExpired: () => void = () => undefined;
+
+export function setSessionExpiredHandler(handler: () => void): void {
+  onSessionExpired = handler;
+}
+
+function fallbackKey(status: number): MessageKey {
+  if (status === 401) return "session_expired";
+  if (status === 403) return "forbidden";
+  if (status === 404) return "not_found";
+  if (status === 409) return "conflict";
+  if (status >= 400 && status < 500) return "invalid_request";
+  return "server_error";
+}
+
+async function toApiError(resp: Response): Promise<ApiError> {
+  let code: unknown;
+  let detail: unknown;
+  try {
+    const body = (await resp.json()) as { code?: unknown; detail?: unknown };
+    code = body.code;
+    detail = body.detail;
+  } catch {
+    // Not JSON (for example a proxy error page): use the generic message.
+  }
+  if (isMessageKey(code)) return new ApiError(resp.status, code, t(code));
+
+  const key = fallbackKey(resp.status);
+  // A 409 explains which rule blocked the action; keep that explanation.
+  const reason = resp.status === 409 && typeof detail === "string" ? `\n${detail}` : "";
+  return new ApiError(resp.status, key, t(key) + reason);
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(apiUrl(path), {
+      ...init,
+      credentials: "same-origin",
+      headers: {
+        ...(init.body ? { "content-type": "application/json" } : {}),
+        ...authHeaders(),
+      },
+    });
+  } catch {
+    throw new ApiError(0, "network", t("network"));
+  }
+}
+
+let renewal: Promise<boolean> | null = null;
+
+/** Replace an expired access token; requests that fail together share it. */
+function renewToken(expiredToken: string): Promise<boolean> {
+  renewal ??= (async () => {
+    const resp = await send("/auth/refresh", { method: "POST" });
+    if (resp.status === 401) return false;
+    if (!resp.ok) throw await toApiError(resp);
+    const session = (await resp.json()) as LoginResponse;
+    // Signed out, or signed in again, while waiting: leave that state alone.
+    if (authToken !== expiredToken) return authToken !== null;
+    // Another tab may have signed in as someone else. Never continue one
+    // person's screen with another person's session.
+    if (session.user.id !== sessionUserId) return false;
+    setSession(session);
+    return true;
+  })().finally(() => {
+    renewal = null;
   });
+  return renewal;
+}
 
-  if (resp.status === 401) {
-    throw new AuthRequiredError(
-      `${resp.status} ${resp.statusText}: ${await resp.text()}`,
-    );
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  const sentToken = authToken;
+  const sentUserId = sessionUserId;
+  // Still the same person? Someone else may have signed in meanwhile, and
+  // their session must neither repeat nor be ended by this request.
+  const sameUser = () => authToken !== null && sessionUserId === sentUserId;
+  let resp = await send(path, init);
+
+  // A 401 is refused before any work is done, so repeating is safe.
+  if (resp.status === 401 && sentToken && sameUser()) {
+    const renewed = authToken === sentToken ? await renewToken(sentToken) : true;
+    if (renewed && sameUser()) resp = await send(path, init);
   }
+  if (resp.ok) return resp;
 
-  if (!resp.ok) {
-    throw new Error(`${resp.status} ${resp.statusText}: ${await resp.text()}`);
+  const error = await toApiError(resp);
+  if (resp.status === 401 && sentToken && sameUser()) {
+    setSession(null);
+    onSessionExpired();
   }
+  throw error;
+}
 
+async function sendJson<T>(method: string, path: string, body: unknown): Promise<T> {
+  const resp = await request(path, { method, body: JSON.stringify(body) });
   return (await resp.json()) as T;
+}
+
+function postJson<T>(path: string, body: unknown): Promise<T> {
+  return sendJson<T>("POST", path, body);
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const resp = await fetch(apiUrl(path), {
-    headers: authHeaders(),
-  });
-
-  if (resp.status === 401) {
-    throw new AuthRequiredError(
-      `${resp.status} ${resp.statusText}: ${await resp.text()}`,
-    );
-  }
-
-  if (!resp.ok) {
-    throw new Error(`${resp.status} ${resp.statusText}: ${await resp.text()}`);
-  }
-
-  return (await resp.json()) as T;
+  return (await (await request(path)).json()) as T;
 }
 
-export class AuthRequiredError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "AuthRequiredError";
-  }
-}
+export type AuditQuery = {
+  limit: number;
+  offset: number;
+  job_id?: string | null;
+  event_type?: string | null;
+  outcome?: string | null;
+  since?: string | null;
+  until?: string | null;
+  sort?: "occurred_at" | "event_type" | "outcome";
+  order?: "asc" | "desc";
+};
+
+let pendingSignOut: Promise<void> = Promise.resolve();
 
 export const api = {
   health: () => getJson<{ status: string }>("/health"),
 
-  login: (req: LoginRequest) =>
-    postJson<LoginResponse>("/auth/login", req),
+  login: async (req: LoginRequest): Promise<LoginResponse> => {
+    // A sign-out still on its way would delete the new session's cookie.
+    await pendingSignOut;
+    return postJson<LoginResponse>("/auth/login", req);
+  },
 
   register: (req: RegisterRequest) =>
     postJson<LoginResponse["user"]>("/auth/register", req),
 
-  me: () => getJson<LoginResponse["user"]>("/users/me"),
+  restoreSession: () => postJson<LoginResponse>("/auth/refresh", {}),
+
+  logout: (): Promise<void> => {
+    const done = request("/auth/logout", { method: "POST" }).then(() => undefined);
+    pendingSignOut = done.catch(() => undefined);
+    return done;
+  },
+
+  listUsers: () => getJson<AuthUser[]>("/users"),
+
+  resetPassword: async (id: string, password: string): Promise<void> => {
+    await request(`/users/${id}/password`, {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    });
+  },
 
   createUser: (req: CreateUserRequest) =>
     postJson<LoginResponse["user"]>("/users", req),
@@ -120,29 +227,11 @@ export const api = {
     postJson<Server>("/servers", req),
 
   updateServer: (id: string, req: Partial<CreateServerRequest>) =>
-    fetch(apiUrl(`/servers/${id}`), {
-      method: "PATCH",
-      headers: {
-        "content-type": "application/json",
-        ...authHeaders(),
-      },
-      body: JSON.stringify(req),
-    }).then(async (r) => {
-      if (!r.ok) {
-        throw new Error(`${r.status} ${r.statusText}: ${await r.text()}`);
-      }
-      return (await r.json()) as Server;
-    }),
+    sendJson<Server>("PATCH", `/servers/${id}`, req),
 
-  deleteServer: (id: string) =>
-    fetch(apiUrl(`/servers/${id}`), {
-      method: "DELETE",
-      headers: authHeaders(),
-    }).then((r) => {
-      if (!r.ok && r.status !== 204) {
-        throw new Error(`${r.status} ${r.statusText}`);
-      }
-    }),
+  deleteServer: async (id: string): Promise<void> => {
+    await request(`/servers/${id}`, { method: "DELETE" });
+  },
 
   probeServer: (id: string, req: ProbeServerRequest) =>
     postJson<ProbeServerResult>(`/servers/${id}/probe`, req),
@@ -253,11 +342,20 @@ export const api = {
       { job_id },
     ),
 
-  listAudit: (limit: number = 100) =>
-    getJson<AuditList>(`/audit?limit=${limit}`),
+  listAudit: (query: AuditQuery) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== null && value !== undefined) params.set(key, String(value));
+    }
+    return getJson<AuditList>(`/audit?${params}`);
+  },
 
-  listAuditForJob: (job_id: string, limit: number = 100) =>
-    getJson<AuditList>(`/audit/jobs/${job_id}?limit=${limit}`),
+  listAuditFilters: () => getJson<AuditFilters>("/audit/filters"),
+
+  listJobs: () => getJson<JobProgress[]>("/workflow/jobs"),
+
+  getJobProgress: (job_id: string) =>
+    getJson<JobProgress>(`/workflow/jobs/${job_id}/progress`),
 
   getWorkflowState: (job_id: string) =>
     getJson<WorkflowState>(`/workflow/jobs/${job_id}`),
@@ -276,8 +374,8 @@ export const api = {
     getJson<{
       llm_provider: string;
       ollama_model: string;
-      ollama_base_url: string;
-      backup_dir: string;
+      ollama_base_url: string | null;
+      backup_dir: string | null;
       backup_keep: number;
       safe_update_batch_size: number;
       credential_encryption_key_set: boolean;

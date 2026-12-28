@@ -13,6 +13,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.api.errors import driver_error, invalid_connection
 from app.database.mssql import MssqlDiscoveryClient
 from app.database.url import build_mssql_url
 from app.models.entities import User
@@ -43,14 +44,14 @@ def _open_client(details: ConnectionDetails) -> MssqlDiscoveryClient:
         logger.info("URL built successfully")
     except ValueError as exc:
         logger.error(f"URL building failed: {exc}")
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    
+        raise invalid_connection(exc) from exc
+
     try:
         client = MssqlDiscoveryClient(url, details.timeout_seconds)
         logger.info("Client created successfully")
         return client
     except Exception as exc:
-        logger.error(f"Client creation failed: {type(exc).__name__}: {str(exc)[:100]}")
+        logger.error(f"Client creation failed: {type(exc).__name__}: {redact_text(str(exc))[:100]}")
         raise
 
 
@@ -64,14 +65,9 @@ def test_connection(
     try:
         client.test_connection()
         logger.info("Connection test passed")
-    except Exception as exc:  # noqa: BLE001 - surface any driver failure as 503
+    except Exception as exc:  # noqa: BLE001 - translated to a safe error
         logger.error(f"Connection test error: {type(exc).__name__}")
-        raise HTTPException(
-            status_code=503,
-            # Driver errors can embed connection-string fragments (including
-            # passwords); only a redacted message leaves the process.
-            detail=f"Connection failed: {redact_text(str(exc))}",
-        ) from exc
+        raise driver_error(exc) from exc
     finally:
         client.dispose()
     return ConnectionTestResult(success=True)
@@ -85,11 +81,8 @@ def list_databases(
     client = _open_client(details)
     try:
         return DatabaseListResponse(databases=client.list_databases())
-    except Exception as exc:  # noqa: BLE001 - surface any driver failure as 503
-        raise HTTPException(
-            status_code=503,
-            detail=f"Could not list databases: {redact_text(str(exc))}",
-        ) from exc
+    except Exception as exc:  # noqa: BLE001 - translated to a safe error
+        raise driver_error(exc) from exc
     finally:
         client.dispose()
 
@@ -102,11 +95,8 @@ def list_schemas(
     client = _open_client(details)
     try:
         return SchemaListResponse(schemas=client.list_schemas())
-    except Exception as exc:  # noqa: BLE001 - surface any driver failure as 503
-        raise HTTPException(
-            status_code=503,
-            detail=f"Could not list schemas: {redact_text(str(exc))}",
-        ) from exc
+    except Exception as exc:  # noqa: BLE001 - translated to a safe error
+        raise driver_error(exc) from exc
     finally:
         client.dispose()
 
@@ -128,11 +118,8 @@ def list_objects(
         objects = client.list_objects(object_type)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 - surface any driver failure as 503
-        raise HTTPException(
-            status_code=503,
-            detail=f"Could not list objects: {redact_text(str(exc))}",
-        ) from exc
+    except Exception as exc:  # noqa: BLE001 - translated to a safe error
+        raise driver_error(exc) from exc
     finally:
         client.dispose()
     return ObjectListResponse(

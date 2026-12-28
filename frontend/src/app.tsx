@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { LoginPage } from "./auth/LoginPage";
 import { RegisterPage } from "./auth/RegisterPage";
 import { ConnectionForm } from "./components/ConnectionForm";
 import { DiscoveryPanel } from "./components/DiscoveryPanel";
 import { LiveWire } from "./components/LiveWire";
+import type { WireStatus } from "./components/LiveWire";
 import { SchemaViewer } from "./components/SchemaViewer";
 import { ApprovalCenter } from "./components/ApprovalCenter";
 import { BackupCenter } from "./components/BackupCenter";
@@ -13,387 +14,375 @@ import { AuditLogView } from "./components/AuditLog";
 import { WorkflowView } from "./components/Workflow";
 import { SettingsView } from "./components/Settings";
 import { ServersTab } from "./components/ServersTab";
+import { UsersTab } from "./components/UsersTab";
+import { LanguageSwitch } from "./components/LanguageSwitch";
+import { Prerequisite } from "./components/Prerequisite";
+import { WorkspaceMenu } from "./components/WorkspaceMenu";
+import { Dashboard } from "./components/Dashboard";
+import { ErrorBox } from "./components/ErrorBox";
 import { api } from "./lib/api";
-import type {
-  ConnectionDetails,
-  CreateUserRequest,
-  DiscoveredTableOut,
-  ObjectInfo,
-} from "./lib/types";
+import { getLang, roleLabel, subscribeLang, t } from "./lib/messages";
+import type { MessageKey } from "./lib/messages";
+import { CONNECTION_PANEL_ID, CONTENT_ID, focusConnectionPanel, focusContent } from "./lib/focus";
+import { navigate, useRoute } from "./lib/route";
+import { canOpen, routeTab, tabTitle } from "./lib/tabs";
+import { usePageTitle } from "./lib/title";
+import { EMPTY_DRAFT, checkConnection, describeTarget, serverKey } from "./lib/connection";
+import type { ConnectionDraft } from "./lib/connection";
+import type { ConnectionDetails, DiscoveredTableOut, JobProgress, Server } from "./lib/types";
+import { stepStates } from "./lib/workflow";
 
-type Log = { at: number; label: string; ok: boolean };
-type Tab =
-  | "dashboard"
-  | "schema"
-  | "approval"
-  | "backup"
-  | "execution"
-  | "audit"
-  | "workflow"
-  | "settings"
-  | "servers"
-  | "users";
-
-const DEFAULT_CONNECTION: ConnectionDetails = {
-  host: "127.0.0.1",
-  port: 1433,
-  auth_type: "sql",
-  username: "sa",
-  password: "",
-  database: "anonymizer_app",
-  driver: "ODBC Driver 18 for SQL Server",
-  encrypt: true,
-  trust_server_certificate: true,
-  timeout_seconds: 10,
-};
-
-const TAB_TITLES: Record<Tab, string> = {
-  dashboard: "Dashboard",
-  schema: "Schema & Sample",
-  approval: "Approval Center",
-  backup: "Backup Center",
-  execution: "Execution Monitor",
-  audit: "Audit Log",
-  workflow: "Workflow",
-  settings: "Settings",
-  servers: "Servers",
-  users: "Users (admin)",
-};
-
-// These views call admin-only endpoints (backup create/list, audit read,
-// user management), so they are hidden for ordinary users.
-const ADMIN_ONLY_TABS: ReadonlySet<Tab> = new Set<Tab>(["backup", "audit", "users"]);
+type Log = { id: number; at: number; label: MessageKey; ok: boolean };
+const REGISTER_ROUTE = "/register";
 
 function Inner() {
   const { state, logout } = useAuth();
-  const [showRegister, setShowRegister] = useState(false);
+  const route = useRoute();
+  // Kept here so a name typed on one page is still there on the other.
+  const [username, setUsername] = useState("");
 
-  // Show the login page until we know we have a session.
+  const signedIn = state.kind === "authenticated";
+  useEffect(() => {
+    if (!signedIn) return;
+    setUsername("");
+    if (route === REGISTER_ROUTE) navigate("/", { replace: true });
+  }, [signedIn, route]);
+
+  // Show nothing definite until we know whether there is a session.
   if (state.kind === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center text-mute font-mono">
-        …
+      <div role="status" className="min-h-screen flex items-center justify-center text-mute">
+        {t("loading")}
       </div>
     );
   }
   if (state.kind === "anonymous") {
-    return showRegister ? (
-      <RegisterPage onSwitchToLogin={() => setShowRegister(false)} />
+    return route === REGISTER_ROUTE ? (
+      <RegisterPage
+        username={username}
+        onUsernameChange={setUsername}
+        onSwitchToLogin={() => navigate("/")}
+      />
     ) : (
-      <LoginPage onSwitchToRegister={() => setShowRegister(true)} />
+      <LoginPage
+        username={username}
+        onUsernameChange={setUsername}
+        onSwitchToRegister={() => navigate(REGISTER_ROUTE)}
+      />
     );
   }
 
-  return <AppShell user={state.user} logout={logout} />;
+  // The key gives each person a fresh screen, never the previous one's data.
+  return <AppShell key={state.user.id} user={state.user} logout={logout} />;
 }
 
 function AppShell(props: { user: { id: string; username: string; role: string }; logout: () => void }) {
   const isAdmin = props.user.role === "admin";
-  const [conn, setConn] = useState<ConnectionDetails>(DEFAULT_CONNECTION);
-  // When the user picks a registered server, we pre-fill the discovery
-  // form's host/port with that server's values. The actual credentials
-  // are still typed by the user in the ConnectionForm.
-  const [activeServer, setActiveServer] = useState<{ id: string; name: string; host: string; port: number } | null>(null);
-  const [databases, setDatabases] = useState<string[]>([]);
-  const [schemas, setSchemas] = useState<string[]>([]);
-  const [tables, setTables] = useState<{ name: string; object_type: string }[]>([]);
-  const [selectedDatabase, setSelectedDatabase] = useState<string | null>(null);
-  const [selectedSchema, setSelectedSchema] = useState<string | null>(null);
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [discovered, setDiscovered] = useState<DiscoveredTableOut[]>([]);
-  const [status, setStatus] = useState<"idle" | "live" | "stale" | "error">("idle");
-  const [lastQuery, setLastQuery] = useState<{ at: number; label: string }>();
+  const [draft, setDraft] = useState<ConnectionDraft>(EMPTY_DRAFT);
+  // The database the pages work with. It follows the form's text field once
+  // that field is left, so half a name is never looked up.
+  const [chosenDatabase, setChosenDatabase] = useState("");
+  // A registered server chosen in Servers. It fills in host, port and
+  // authentication; the login is still typed by the user.
+  const [activeServer, setActiveServer] = useState<Server | null>(null);
+
+  const check = checkConnection(draft);
+  const server = serverKey(check.details);
+  const database = chosenDatabase || null;
+  const place = JSON.stringify([server, database]);
+
+  // Each result remembers where it came from; see ``serverKey``.
+  const [databaseList, setDatabaseList] = useState<{ server: string; names: string[] } | null>(null);
+  const [schemaList, setSchemaList] = useState<{ place: string; names: string[] } | null>(null);
+  const [schemaFilter, setSchemaFilter] = useState<{ place: string; name: string } | null>(null);
+  const [discovery, setDiscovery] = useState<{
+    place: string;
+    jobId: string;
+    tables: DiscoveredTableOut[];
+  } | null>(null);
+  const [lastCheck, setLastCheck] = useState<{ login: string; ok: boolean } | null>(null);
+  const [apiOnline, setApiOnline] = useState(true);
+
+  const databases = databaseList?.server === server ? databaseList.names : null;
+  const schemas = schemaList?.place === place ? schemaList.names : null;
+  const selectedSchema = schemaFilter?.place === place ? schemaFilter.name : null;
+  const current = check.details && discovery?.place === place ? discovery : null;
+  const jobId = current?.jobId ?? null;
+  const tables = current?.tables ?? [];
+  const shownTables = selectedSchema
+    ? tables.filter((table) => table.schema_name === selectedSchema)
+    : tables;
+
+  // What the pages send. They need a job or a database first, and those are
+  // only available while the form is complete.
+  const conn: ConnectionDetails = check.details
+    ? { ...check.details, database }
+    : { host: "", port: 1433, auth_type: draft.auth_type, database };
+  const pageDatabase = check.details ? database : null;
+
+  const login = JSON.stringify([server, draft.password]);
+  const status: WireStatus = !apiOnline
+    ? "offline"
+    : !check.details
+      ? "unset"
+      : lastCheck?.login !== login
+        ? "unverified"
+        : lastCheck.ok
+          ? "verified"
+          : "failed";
+
+  const [lastQuery, setLastQuery] = useState<{ at: number; label: MessageKey }>();
   const [log, setLog] = useState<Log[]>([]);
+  const logId = useRef(0);
   const [error, setError] = useState<string | null>(null);
-  const [, startTransition] = useTransition();
-  const [tab, setTab] = useState<Tab>("dashboard");
-  const [authError, setAuthError] = useState<string | null>(null);
+  // The URL decides which page is shown, so every page can be linked,
+  // reloaded, and reached with Back and Forward.
+  const route = useRoute();
+  const requested = routeTab(route);
+  const allowed = requested !== null && canOpen(requested, isAdmin);
+  const tab = allowed ? requested : null;
+  const title: MessageKey =
+    requested === null ? "page_missing_title" : allowed ? tabTitle(requested) : "page_forbidden_title";
+  usePageTitle(title);
+
+  // After a page change the keyboard continues in the new content instead of
+  // passing through the menu and the connection form again.
+  const shownRoute = useRef(route);
+  useEffect(() => {
+    if (shownRoute.current === route) return;
+    shownRoute.current = route;
+    focusContent();
+  }, [route]);
 
   const [testing, setTesting] = useState(false);
   const [listing, setListing] = useState(false);
   const [listingSchemas, setListingSchemas] = useState(false);
   const [discovering, setDiscovering] = useState(false);
-  const [pendingApprovals, setPendingApprovals] = useState<number | null>(null);
-  const [approvalCount, setApprovalCount] = useState<number | null>(null);
-  const [workflowPhase, setWorkflowPhase] = useState<string | null>(null);
+  const [jobProgress, setJobProgress] = useState<JobProgress | null>(null);
 
-// Workspace sidebar open / close
-   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const target = check.details ? describeTarget(check.details) : t("target_not_set");
 
-  const target = useMemo(() => {
-    const db = selectedDatabase ?? "—";
-    return `${conn.username ?? "?"}@${conn.host}:${conn.port}/${db}`;
-  }, [conn, selectedDatabase]);
+  function record(label: MessageKey, from: string, message: string | null) {
+    const ok = message === null;
+    const at = Date.now();
+    logId.current += 1;
+    const id = logId.current;
+    setLog((l) => [{ id, at, label, ok }, ...l].slice(0, 8));
+    setLastCheck({ login: from, ok });
+    setError(message);
+    setLastQuery({ at, label });
+  }
 
-  const logIt = useCallback((label: string, ok: boolean) => {
-    setLog((l) => [{ at: Date.now(), label, ok }, ...l].slice(0, 8));
-  }, []);
+  function chooseDatabase(name: string) {
+    setDraft((d) => ({ ...d, database: name }));
+    setChosenDatabase(name.trim());
+  }
 
-  const succeed = useCallback(
-    (label: string) => {
-      setStatus("live");
-      setLastQuery({ at: Date.now(), label });
-      logIt(label, true);
-      setError(null);
-      setAuthError(null);
-    },
-    [logIt],
-  );
-
-  const fail = useCallback(
-    (label: string, msg: string) => {
-      setStatus("error");
-      logIt(label, false);
-      setError(msg);
-      if (msg.toLowerCase().includes("401")) {
-        setAuthError("Session expired — please sign in again.");
-        props.logout();
-      }
-    },
-    [logIt, props],
-  );
-
-  async function handleTest() {
-    setTesting(true);
+  async function run<T>(
+    label: MessageKey | ((result: T) => MessageKey),
+    setBusy: (busy: boolean) => void,
+    action: () => Promise<T>,
+    done: (result: T) => void,
+    failedLabel: MessageKey = typeof label === "function" ? "call_discover" : label,
+  ) {
+    const from = login;
+    setBusy(true);
     try {
-      await api.testConnection(conn);
-      succeed("test-connection");
+      const result = await action();
+      record(typeof label === "function" ? label(result) : label, from, null);
+      done(result);
     } catch (e) {
-      fail("test-connection", (e as Error).message);
+      record(failedLabel, from, (e as Error).message);
     } finally {
-      setTesting(false);
+      setBusy(false);
     }
   }
 
-  async function handleListDatabases() {
-    setListing(true);
-    try {
-      const r = await api.listDatabases(conn);
-      succeed("list-databases");
-      setDatabases(r.databases);
-      if (r.databases.length > 0 && !selectedDatabase) {
-        setSelectedDatabase(r.databases[0]);
-      }
-    } catch (e) {
-      fail("list-databases", (e as Error).message);
-    } finally {
-      setListing(false);
-    }
+  function handleTest() {
+    const details = check.details;
+    if (!details) return;
+    void run("call_test_connection", setTesting, () => api.testConnection(details), () => undefined);
   }
 
-  async function handleListSchemas() {
-    if (!selectedDatabase) return;
-    setListingSchemas(true);
-    try {
-      const r = await api.listSchemas({ ...conn, database: selectedDatabase });
-      succeed("list-schemas");
-      setSchemas(r.schemas);
-    } catch (e) {
-      fail("list-schemas", (e as Error).message);
-    } finally {
-      setListingSchemas(false);
-    }
+  function handleListDatabases() {
+    const details = check.details;
+    if (!details) return;
+    // Without a database: a wrong name in the form must not stop the user
+    // from finding the right one.
+    void run(
+      "call_list_databases",
+      setListing,
+      () => api.listDatabases({ ...details, database: null }),
+      (r) => setDatabaseList({ server, names: r.databases }),
+    );
   }
 
-  async function handleListObjects() {
-    if (!selectedDatabase) return;
-    try {
-      const r = await api.listObjects(
-        { ...conn, database: selectedDatabase },
-        "TABLE",
-      );
-      const v = await api.listObjects(
-        { ...conn, database: selectedDatabase },
-        "VIEW",
-      );
-      const merged: ObjectInfo[] = [...r.objects, ...v.objects];
-      succeed("list-objects");
-      startTransition(() => {
-        setTables(merged.map((o) => ({ name: o.name, object_type: o.object_type })));
-      });
-    } catch (e) {
-      fail("list-objects", (e as Error).message);
-    }
+  function handleListSchemas() {
+    const details = check.details;
+    if (!details?.database) return;
+    const from = JSON.stringify([server, details.database]);
+    void run(
+      "call_list_schemas",
+      setListingSchemas,
+      () => api.listSchemas(details),
+      (r) => setSchemaList({ place: from, names: r.schemas }),
+    );
   }
 
-  async function handleDiscover() {
-    if (!selectedDatabase) return;
-    setDiscovering(true);
-    try {
-      const target: ConnectionDetails = { ...conn, database: selectedDatabase };
-      const r = await api.discoverSchema(target);
-      succeed(r.cached ? "schema-discover (cached)" : "schema-discover");
-      setJobId(r.job_id);
-      const job = await api.getJobSchema(r.job_id);
-      startTransition(() => {
-        setDiscovered(job.tables);
-        setTables(
-          job.tables.map((t) => ({
-            name: t.table_name,
-            object_type: t.object_type,
-          })),
-        );
-      });
-    } catch (e) {
-      fail("schema-discover", (e as Error).message);
-    } finally {
-      setDiscovering(false);
-    }
+  function handleDiscover() {
+    const details = check.details;
+    if (!details?.database) return;
+    const from = JSON.stringify([server, details.database]);
+    void run(
+      (r) => (r.cached ? "call_discover_cached" : "call_discover"),
+      setDiscovering,
+      async () => {
+        const started = await api.discoverSchema(details);
+        const job = await api.getJobSchema(started.job_id);
+        return {
+          place: from,
+          jobId: started.job_id,
+          tables: job.tables,
+          cached: started.cached,
+        };
+      },
+      setDiscovery,
+    );
   }
 
-  // Liveness ping for the LiveWire: every 30s.
+  function handleUseServer(s: Server) {
+    const same = activeServer?.id === s.id;
+    setActiveServer(s);
+    setDraft((d) => ({
+      ...d,
+      host: s.host,
+      port: String(s.port),
+      auth_type: s.auth_type,
+      // These belong to the previous server.
+      password: same ? d.password : "",
+      database: same ? d.database : "",
+    }));
+    if (!same) setChosenDatabase("");
+    setError(null);
+    setFocusForm((n) => n + 1);
+  }
+
+  function handleClearServer() {
+    setActiveServer(null);
+    setDraft((d) => ({ ...EMPTY_DRAFT, username: d.username }));
+    setChosenDatabase("");
+    setError(null);
+    setFocusForm((n) => n + 1);
+  }
+
+  // After the form was filled in or cleared for the user, continue there.
+  const [focusForm, setFocusForm] = useState(0);
   useEffect(() => {
-    const t = window.setInterval(() => {
-      api.health().then(() => setStatus("live")).catch(() => setStatus("error"));
+    if (focusForm > 0) focusConnectionPanel();
+  }, [focusForm]);
+
+  // Is the application itself reachable? Checked every 30 s. This says
+  // nothing about the database connection, which has its own status.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      api.health().then(
+        () => setApiOnline(true),
+        () => setApiOnline(false),
+      );
     }, 30_000);
-    return () => window.clearInterval(t);
+    return () => window.clearInterval(timer);
   }, []);
 
-  // Live dashboard counters for the current job. Refetched when the
-  // Dashboard tab becomes visible so decisions made elsewhere (approval,
-  // workflow transitions) are reflected immediately.
+  // What was really done in the current job. Read again on every page change,
+  // so decisions made on another page are reflected at once.
   useEffect(() => {
-    if (!jobId) {
-      setPendingApprovals(null);
-      setApprovalCount(null);
-      setWorkflowPhase(null);
-      return;
-    }
+    if (!jobId) return;
     let cancelled = false;
-    void Promise.allSettled([
-      api.listPending(jobId),
-      api.listApprovals(jobId),
-      api.getWorkflowState(jobId),
-    ]).then(([pending, approvals, workflow]) => {
-      if (cancelled) return;
-      setPendingApprovals(
-        pending.status === "fulfilled" ? pending.value.items.length : null,
-      );
-      setApprovalCount(
-        approvals.status === "fulfilled"
-          ? approvals.value.filter(
-              (a) =>
-                !a.excluded &&
-                (a.decision === "approve" || a.decision === "override"),
-            ).length
-          : null,
-      );
-      setWorkflowPhase(
-        workflow.status === "fulfilled" ? workflow.value.phase : null,
-      );
-    });
+    api.getJobProgress(jobId).then(
+      (p) => {
+        if (!cancelled) setJobProgress(p);
+      },
+      // Unknown is shown as "—", never as zero or as an older value.
+      () => {
+        if (!cancelled) setJobProgress(null);
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [jobId, tab]);
+  const progress = jobProgress?.job_id === jobId ? jobProgress : null;
+  const states = stepStates(status === "verified", jobId !== null, progress);
 
   return (
     <div className="min-h-screen flex flex-col">
+      <button
+        type="button"
+        onClick={focusContent}
+        className="btn fixed left-4 top-2 z-30 -translate-y-20 focus:translate-y-0"
+      >
+        {t("skip_to_content")}
+      </button>
       <LiveWire
         status={status}
-        lastQueryLabel={lastQuery?.label}
+        lastQueryLabel={lastQuery ? t(lastQuery.label) : undefined}
         lastQueryAt={lastQuery?.at}
         target={target}
       />
 
       <header className="hairline-b">
-        <div className="mx-auto max-w-7xl px-6 py-5 flex items-baseline gap-4">
-          <h1 className="font-display text-2xl text-ink leading-none">
-            AI Data Anonymization Platform
-          </h1>
-          <p className="text-xs text-mute font-mono">
-            discovery · schema · sampling · classification · approval · backup · update · audit
-          </p>
-          <div className="ml-auto flex items-center gap-3 text-[11px] font-mono">
-            <span className="text-mute">user</span>
-            <span className="text-ink">{props.user.username}</span>
-            <span className="pill-sensitivity-neutral">{props.user.role}</span>
-            <button type="button" className="btn-ghost" onClick={props.logout}>
-              Sign out
+        <div className="mx-auto max-w-7xl px-6 py-4 flex flex-wrap items-center gap-x-4 gap-y-3">
+          <h1 className="font-display text-2xl text-ink leading-tight">{t("app_name")}</h1>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs sm:ml-auto">
+            <LanguageSwitch />
+            <span className="max-w-[12rem] truncate text-ink" title={props.user.username}>
+              {props.user.username}
+            </span>
+            <span className="pill-sensitivity-neutral">{roleLabel(props.user.role)}</span>
+            <button
+              type="button"
+              className="btn-ghost whitespace-nowrap"
+              onClick={() => {
+                // The next person starts on the first page, not on this one.
+                if (navigate("/", { replace: true })) props.logout();
+              }}
+            >
+              {t("sign_out")}
             </button>
           </div>
         </div>
       </header>
 
-      {authError ? (
-        <div className="bg-card hairline mx-auto max-w-7xl mt-2 p-3 text-xs font-mono text-flag">
-          {authError}
-        </div>
-      ) : null}
-
       <main className="flex-1">
-        <div className="mx-auto max-w-7xl px-6 py-8 space-y-6">
-          
-<nav className="flex flex-col gap-1 rounded-2xl border border-pink-100 bg-white p-3 shadow-sm">
-  <p className="px-3 pb-2 pt-1 text-xs font-semibold uppercase tracking-widest text-purple-400">
-    Workspace
-  </p>
-
-  
-<div className="mb-4">
-  <button
-    type="button"
-    onClick={() => setSidebarOpen((open) => !open)}
-    aria-expanded={sidebarOpen}
-    className="flex w-full items-center justify-between rounded-2xl border border-pink-200 bg-white px-5 py-4 text-left font-semibold text-pink-800 shadow-sm transition hover:bg-pink-50"
-  >
-    <span className="flex items-center gap-3">
-      <span className="text-xl">{sidebarOpen ? "✕" : "☰"}</span>
-      <span>Workspace</span>
-    </span>
-
-    <span className="text-pink-500">
-      {sidebarOpen ? "Close" : "Open"}
-    </span>
-  </button>
-
-  {sidebarOpen && (
-    <div className="mt-3 grid grid-cols-1 gap-2 rounded-2xl border border-pink-100 bg-white p-3 shadow-sm sm:grid-cols-2 lg:grid-cols-1">
-      {(Object.keys(TAB_TITLES) as Tab[])
-        .filter((t) => (ADMIN_ONLY_TABS.has(t) ? isAdmin : true))
-        .map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => {
-              setTab(t);
-              setSidebarOpen(false);
-            }}
-            className={
-              t === tab
-                ? "w-full rounded-xl border border-pink-200 bg-pink-100 px-4 py-3 text-left text-sm font-semibold text-pink-800 shadow-sm transition-colors"
-                : "w-full rounded-xl px-4 py-3 text-left text-sm text-slate-600 transition-colors hover:bg-pink-50 hover:text-pink-700"
-            }
-          >
-            {TAB_TITLES[t]}
-          </button>
-        ))}
-    </div>
-  )}
-</div>
-
-</nav>
+        <div className="mx-auto max-w-7xl px-6 py-6 space-y-6">
+          <WorkspaceMenu active={tab} isAdmin={isAdmin} />
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <aside className="lg:col-span-1 space-y-6">
-              <div className="bg-card hairline p-5 space-y-6">
+            <aside className="min-w-0 space-y-6 lg:col-span-1">
+              <div id={CONNECTION_PANEL_ID} className="bg-card hairline p-5 space-y-6">
                 {activeServer ? (
-                  <div className="pill-sensitivity-sensitive flex items-center justify-between">
-                    <span className="text-ink">
-                      {activeServer.name} · {activeServer.host}:{activeServer.port}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick={() => setActiveServer(null)}
-                    >
-                      Clear
+                  <div className="flex items-center gap-3 rounded-lg border border-pink-200 bg-pink-50 px-3 py-2">
+                    <p className="min-w-0 flex-1 break-words text-xs text-ink">
+                      <strong>{activeServer.name}</strong> ·{" "}
+                      {check.details
+                        ? `${check.details.host}:${check.details.port}`
+                        : t("target_not_set")}
+                      {check.details &&
+                      (check.details.host !== activeServer.host ||
+                        check.details.port !== activeServer.port)
+                        ? ` (${t("server_changed")})`
+                        : null}
+                    </p>
+                    <button type="button" className="btn-ghost" onClick={handleClearServer}>
+                      {t("clear")}
                     </button>
                   </div>
                 ) : null}
                 <ConnectionForm
-                  value={conn}
-                  onChange={setConn}
+                  value={draft}
+                  check={check}
+                  onChange={setDraft}
+                  onDatabaseDone={() => chooseDatabase(draft.database.trim())}
                   onTest={handleTest}
                   onListDatabases={handleListDatabases}
                   testing={testing}
@@ -401,50 +390,44 @@ function AppShell(props: { user: { id: string; username: string; role: string };
                 />
                 <hr className="hairline" />
                 <DiscoveryPanel
+                  check={check}
                   databases={databases}
-                  selectedDatabase={selectedDatabase}
-                  onSelectDatabase={(db) => {
-                    setSelectedDatabase(db);
-                    setSelectedSchema(null);
-                    setDiscovered([]);
-                    setJobId(null);
-                    setTables([]);
-                  }}
+                  database={draft.database}
+                  onSelectDatabase={chooseDatabase}
                   schemas={schemas}
                   selectedSchema={selectedSchema}
-                  onSelectSchema={setSelectedSchema}
+                  onSelectSchema={(name) => setSchemaFilter(name ? { place, name } : null)}
                   onListSchemas={handleListSchemas}
                   onDiscover={handleDiscover}
-                  onListObjects={handleListObjects}
                   discovering={discovering}
                   listingSchemas={listingSchemas}
-                  tablesAndViews={tables}
+                  tablesAndViews={shownTables.map((table) => ({
+                    schema: table.schema_name,
+                    name: table.table_name,
+                    object_type: table.object_type,
+                  }))}
                 />
               </div>
 
-              {error ? (
-                <div className="hairline p-3 text-xs font-mono text-flag bg-card">
-                  {error}
-                </div>
-              ) : null}
+              <ErrorBox message={error} />
 
               <div className="bg-card hairline p-3">
                 <p className="text-[10px] font-mono uppercase tracking-wider text-mute mb-2">
-                  recent calls
+                  {t("recent_calls")}
                 </p>
                 <ul className="font-mono text-[11px] space-y-0.5">
                   {log.length === 0 ? (
-                    <li className="text-mute">— no calls yet —</li>
+                    <li className="text-mute">{t("recent_calls_empty")}</li>
                   ) : (
                     log.map((l) => (
-                      <li key={l.at} className="flex items-center gap-2">
+                      <li key={l.id} className="flex items-center gap-2">
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
                             l.ok ? "bg-accent" : "bg-flag"
                           }`}
                         />
                         <span className={l.ok ? "text-ink" : "text-flag"}>
-                          {l.label}
+                          {t(l.label)}
                         </span>
                       </li>
                     ))
@@ -454,167 +437,71 @@ function AppShell(props: { user: { id: string; username: string; role: string };
             </aside>
 
         
-<section className="lg:col-span-2">
+<section
+  id={CONTENT_ID}
+  tabIndex={-1}
+  aria-label={t(title)}
+  className="min-w-0 scroll-mt-4 outline-none lg:col-span-2"
+>
   {tab === "dashboard" ? (
-    <div className="space-y-6">
-      <div className="rounded-3xl border border-pink-200 bg-gradient-to-br from-pink-50 via-white to-pink-100 p-8 shadow-sm">
-        <p className="text-sm font-semibold uppercase tracking-widest text-pink-600">
-          Welcome to your workspace
-        </p>
-
-        <h2 className="mt-3 text-3xl font-bold text-pink-900">
-          Dashboard
-        </h2>
-
-        <p className="mt-2 text-pink-700">
-          Discover, review, and anonymize sensitive database information
-          in one secure workspace.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="rounded-2xl border border-pink-200 bg-white p-6 shadow-sm">
-          <p className="text-sm text-pink-600">Databases</p>
-          <p className="mt-3 text-3xl font-bold text-pink-900">
-            {databases.length}
-          </p>
-          <p className="mt-2 text-sm text-gray-500">
-            Databases found on the connected server
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-pink-200 bg-white p-6 shadow-sm">
-          <p className="text-sm text-pink-600">Discovered Tables</p>
-          <p className="mt-3 text-3xl font-bold text-pink-900">
-            {tables.length}
-          </p>
-          <p className="mt-2 text-sm text-gray-500">
-            Tables and views currently loaded
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-pink-200 bg-white p-6 shadow-sm">
-          <p className="text-sm text-pink-600">Pending Approvals</p>
-          <p className="mt-3 text-3xl font-bold text-pink-900">
-            {pendingApprovals ?? "—"}
-          </p>
-          <p className="mt-2 text-sm text-gray-500">
-            {jobId
-              ? "Detected sensitive fields awaiting review"
-              : "Run a discovery to create a review queue"}
-          </p>
-          <button
-            onClick={() => setTab("approval")}
-            className="btn-ghost mt-4"
-          >
-            Open Approval Center →
-          </button>
-        </div>
-
-        <div className="rounded-2xl border border-pink-200 bg-white p-6 shadow-sm">
-          <p className="text-sm text-pink-600">Anonymization</p>
-          <p className="mt-3 text-2xl font-bold capitalize text-pink-900">
-            {workflowPhase ? workflowPhase.split("_").join(" ") : "—"}
-          </p>
-          <p className="mt-2 text-sm text-gray-500">
-            {jobId
-              ? `${approvalCount ?? 0} approved columns · current workflow stage`
-              : "Check execution status and history"}
-          </p>
-          <button
-            onClick={() => setTab("execution")}
-            className="btn-ghost mt-4"
-          >
-            Open Execution Monitor →
-          </button>
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-pink-200 bg-white p-6 shadow-sm">
-        <h3 className="text-lg font-bold text-pink-900">
-          Anonymization Workflow
-        </h3>
-
-        <p className="mt-2 text-sm text-gray-500">
-          Follow these steps to process your database safely.
-        </p>
-
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {[
-            "01 · Connect",
-            "02 · Discover",
-            "03 · Classify",
-            "04 · Approve",
-            "05 · Backup",
-            "06 · Anonymize",
-          ].map((step) => (
-            <div
-              key={step}
-              className="rounded-xl bg-pink-50 px-4 py-3 text-sm font-medium text-pink-800"
-            >
-              {step}
-            </div>
-          ))}
-        </div>
-
-        <button
-          onClick={() => setTab("workflow")}
-          className="btn-accent mt-5"
-        >
-          View Full Workflow →
-        </button>
-      </div>
-    </div>
+    <Dashboard
+      databaseCount={databases?.length ?? null}
+      tableCount={current ? tables.length : null}
+      hasJob={jobId !== null}
+      progress={progress}
+      states={states}
+      isAdmin={isAdmin}
+    />
   ) : tab === "schema" ? (
     <SchemaViewer
-      tables={discovered}
+      key={place}
+      tables={shownTables}
       jobId={jobId}
       conn={conn}
-      selectedDatabase={selectedDatabase}
+      selectedDatabase={pageDatabase}
     />
   ) : tab === "approval" ? (
-    <ApprovalCenter jobId={jobId} conn={conn} />
-  ) : tab === "backup" && isAdmin ? (
+    <ApprovalCenter key={place} jobId={jobId} conn={conn} />
+  ) : tab === "backup" ? (
     <BackupCenter
+      key={place}
       conn={conn}
-      selectedDatabase={selectedDatabase}
+      selectedDatabase={pageDatabase}
       jobId={jobId}
     />
   ) : tab === "execution" ? (
     <ExecutionMonitor
+      key={place}
       jobId={jobId}
       conn={conn}
-      selectedDatabase={selectedDatabase}
+      selectedDatabase={pageDatabase}
       isAdmin={isAdmin}
     />
-  ) : tab === "audit" && isAdmin ? (
+  ) : tab === "audit" ? (
     <AuditLogView jobId={jobId} />
   ) : tab === "workflow" ? (
     <WorkflowView
       jobId={jobId}
-      conn={conn}
-      selectedDatabase={selectedDatabase}
+      target={target}
+      progress={progress}
+      states={states}
+      isAdmin={isAdmin}
     />
   ) : tab === "settings" ? (
     <SettingsView />
-  ) : tab === "users" && isAdmin ? (
-    <UsersAdminTab />
+  ) : tab === "users" ? (
+    <UsersTab />
   ) : tab === "servers" ? (
     <ServersTab
       isAdmin={isAdmin}
-      activeServerId={activeServer?.id}
-      onActivate={(s) => {
-        setConn({ ...conn, host: s.host, port: s.port });
-        setActiveServer({
-          id: s.id,
-          name: s.name,
-          host: s.host,
-          port: s.port,
-        });
-        setTab("schema");
-      }}
+      activeServerId={activeServer?.id ?? null}
+      onActivate={handleUseServer}
     />
-  ) : null}
+  ) : requested !== null ? (
+    <Prerequisite title="page_forbidden_title" text="page_forbidden" goTo="dashboard" />
+  ) : (
+    <Prerequisite title="page_missing_title" text="page_missing" goTo="dashboard" />
+  )}
 </section>
 
           </div>
@@ -622,84 +509,18 @@ function AppShell(props: { user: { id: string; username: string; role: string };
       </main>
 
       <footer className="hairline-t">
-        <div className="mx-auto max-w-7xl px-6 py-3 text-[11px] font-mono text-mute flex items-center gap-3">
-          <span>phases 3–13 · read-only + approval + backup + masking + update · audit</span>
-          <span className="text-rule">·</span>
-          <span>no DDL by default · parameterized UPDATEs · FK-referential integrity</span>
-          <span className="ml-auto">
-            same-origin /api · local Ollama inference
-          </span>
+        <div className="mx-auto grid max-w-7xl gap-x-8 gap-y-1 px-6 py-4 text-xs text-mute sm:grid-cols-[1fr_auto]">
+          <p>{t("footer_safety")}</p>
+          <p>{t("footer_ai")}</p>
         </div>
       </footer>
     </div>
   );
 }
 
-function UsersAdminTab() {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [role, setRole] = useState<"user" | "admin">("user");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setMsg(null);
-    setBusy(true);
-    try {
-      const req: CreateUserRequest = { username, password, role };
-      const u = await api.createUser(req);
-      setMsg(`Created ${u.username} (id=${u.id.slice(0, 8)}, role=${u.role})`);
-      setUsername("");
-      setPassword("");
-    } catch (err) {
-      setMsg((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="space-y-3">
-      <header className="flex items-center gap-3 hairline-b pb-3">
-        <p className="font-display text-lg text-ink">Users</p>
-        <p className="text-xs text-mute">admin-only · creates a new user with the chosen role</p>
-      </header>
-      <form onSubmit={submit} className="hairline p-4 space-y-3">
-        <label className="block text-[11px] font-mono">
-          <span className="text-mute">username</span>
-          <input className="input mt-1" value={username} onChange={(e) => setUsername(e.target.value)} required />
-        </label>
-        <label className="block text-[11px] font-mono">
-          <span className="text-mute">password (min 8 chars)</span>
-          <input
-            className="input mt-1"
-            type="password"
-            minLength={8}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </label>
-        <label className="block text-[11px] font-mono">
-          <span className="text-mute">role</span>
-          <select className="input mt-1" value={role} onChange={(e) => setRole(e.target.value as "user" | "admin")}>
-            <option value="user">user</option>
-            <option value="admin">admin</option>
-          </select>
-        </label>
-        <button type="submit" className="btn-accent" disabled={busy}>
-          {busy ? "Creating…" : "Create user"}
-        </button>
-        {msg ? (
-          <div className="hairline p-2 text-[11px] font-mono">{msg}</div>
-        ) : null}
-      </form>
-    </div>
-  );
-}
-
 export function App() {
+  // Re-renders everything below when the language changes; state is kept.
+  useSyncExternalStore(subscribeLang, getLang);
   return (
     <AuthProvider>
       <Inner />

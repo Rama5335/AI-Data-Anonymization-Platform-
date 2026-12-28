@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { t } from "../lib/messages";
 
-type Status = "idle" | "live" | "stale" | "error";
+export type WireStatus = "unset" | "unverified" | "verified" | "failed" | "offline";
 
 type Props = {
-  status: Status;
+  status: WireStatus;
   lastQueryLabel?: string;
   lastQueryAt?: number;
   target: string;
@@ -12,44 +13,44 @@ type Props = {
 function formatRelative(at: number | undefined): string {
   if (!at) return "—";
   const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
-  if (seconds < 60) return `${seconds}s ago`;
+  if (seconds < 60) return t("seconds_ago", { n: seconds });
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60) return t("minutes_ago", { n: minutes });
   const hours = Math.floor(minutes / 60);
-  return `${hours}h ago`;
+  return t("hours_ago", { n: hours });
 }
 
 export function LiveWire({ status, lastQueryLabel, lastQueryAt, target }: Props) {
   const [, setTick] = useState(0);
   useEffect(() => {
-    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    const id = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(id);
   }, []);
 
   const dot =
-    status === "live"
-      ? "bg-accent shadow-[0_0_0_3px_rgba(14,165,164,0.15)] animate-pulse"
-      : status === "stale"
+    status === "verified"
+      ? "bg-emerald-600"
+      : status === "failed" || status === "offline"
         ? "bg-flag"
-        : status === "error"
-          ? "bg-flag"
-          : "bg-mute";
+        : "bg-mute";
 
   return (
     <div className="hairline-b bg-card/60 backdrop-blur">
-      <div className="mx-auto max-w-7xl px-6 py-2 flex items-center gap-3 font-mono text-[11px] text-mute">
+      <div className="mx-auto max-w-7xl px-6 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-mute">
         <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden />
-        <span className="uppercase tracking-wider text-ink">wire</span>
+        <span className="uppercase tracking-wider text-ink">{t("wire_connection")}</span>
         <span className="text-mute">·</span>
-        <span>target: <span className="text-ink">{target}</span></span>
+        <span>{t("wire_target")} <span className="text-ink">{target}</span></span>
         <span className="text-mute">·</span>
         <span>
-          last query:{" "}
+          {t("wire_last")}{" "}
           <span className="text-ink">
-            {lastQueryLabel ?? "—"} ({formatRelative(lastQueryAt)})
+            {lastQueryLabel ? `${lastQueryLabel} (${formatRelative(lastQueryAt)})` : "—"}
           </span>
         </span>
-        <span className="ml-auto uppercase tracking-wider">{status}</span>
+        <span role="status" className="ml-auto text-ink">
+          {t(`wire_${status}`)}
+        </span>
       </div>
     </div>
   );

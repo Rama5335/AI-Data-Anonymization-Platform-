@@ -1,79 +1,96 @@
-import { useState } from "react";
-import { useAuth } from "../auth/AuthContext";
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { useAuth } from "./AuthContext";
+import { AuthLayout, AuthLink } from "./AuthLayout";
+import { ErrorBox } from "../components/ErrorBox";
+import { PasswordField, TextField } from "../components/fields";
+import { t } from "../lib/messages";
+import { usePageTitle } from "../lib/title";
 
-export function LoginPage(props: { onSwitchToRegister: () => void }) {
-  const { login } = useAuth();
-  const [username, setUsername] = useState("");
+export function LoginPage(props: {
+  username: string;
+  onUsernameChange: (value: string) => void;
+  onSwitchToRegister: () => void;
+}) {
+  const { login, state } = useAuth();
+  const notice = state.kind === "anonymous" ? state.notice : undefined;
+  usePageTitle("signin_title");
+  const { username } = props;
   const [password, setPassword] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
 
-  async function onSubmit(e: React.FormEvent) {
+  // Opening the page (also from registration) puts the keyboard in the form.
+  useEffect(() => usernameRef.current?.focus(), []);
+
+  // Only emptiness is checked here: whether the name fits today's rules is
+  // no reason to stop someone who already has an account.
+  const usernameError = submitted && !username.trim() ? "username_required" : null;
+  const passwordError = submitted && !password ? "password_required" : null;
+
+  async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
+    setSubmitted(true);
     setError(null);
+    if (!username.trim()) return usernameRef.current?.focus();
+    if (!password) return passwordRef.current?.focus();
+
     setBusy(true);
     try {
-      // The AuthContext's login() updates its in-memory state to
-      // "authenticated", which re-renders App into AppShell. Do NOT
-      // window.location.assign — that would wipe the in-memory JWT.
       await login(username, password);
     } catch (err) {
       setError((err as Error).message);
-    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-paper p-6">
-      <form
-        onSubmit={onSubmit}
-        className="bg-card hairline p-6 w-full max-w-sm space-y-4"
-      >
-        <div>
-          <h1 className="font-display text-xl text-ink leading-none">AI Data Anonymization</h1>
-          <p className="text-xs text-mute font-mono mt-1">local sign-in</p>
-        </div>
-        <label className="block text-[11px] font-mono">
-          <span className="text-mute">username</span>
-          <input
-            className="input mt-1"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            autoComplete="username"
-            required
-          />
-        </label>
-        <label className="block text-[11px] font-mono">
-          <span className="text-mute">password</span>
-          <input
-            className="input mt-1"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </label>
-        {error ? (
-          <div className="hairline p-2 text-[11px] font-mono text-flag">
-            {error}
-          </div>
-        ) : null}
-        <button type="submit" className="btn-accent w-full" disabled={busy}>
-          {busy ? "Signing in…" : "Sign in"}
-        </button>
-        <button
-          type="button"
-          onClick={props.onSwitchToRegister}
-          className="text-[10px] font-mono text-mute hover:text-ink transition-colors w-full text-center"
-        >
-          Need an account? Create one
-        </button>
-        <p className="text-[10px] font-mono text-mute">
-          token is kept in memory only · ask an administrator for an account
+    <AuthLayout title={t("signin_title")} onSubmit={onSubmit}>
+      {notice && !error ? (
+        <p role="status" className="hairline p-3 text-xs text-ink">
+          {t(notice)}
         </p>
-      </form>
-    </div>
+      ) : null}
+      <TextField
+        ref={usernameRef}
+        label={t("username")}
+        value={username}
+        onChange={props.onUsernameChange}
+        error={usernameError}
+        autoComplete="username"
+        autoCapitalize="none"
+        spellCheck={false}
+        required
+      />
+      <PasswordField
+        ref={passwordRef}
+        label={t("password")}
+        value={password}
+        onChange={setPassword}
+        error={passwordError}
+        autoComplete="current-password"
+        required
+      />
+      <ErrorBox message={error} />
+      <button type="submit" className="btn-accent w-full min-h-11" disabled={busy}>
+        {busy ? t("signin_busy") : t("signin_submit")}
+      </button>
+      <div>
+        <AuthLink onClick={props.onSwitchToRegister}>{t("signin_to_register")}</AuthLink>
+        <AuthLink onClick={() => setShowHelp((v) => !v)} expanded={showHelp}>
+          {t("forgot_password")}
+        </AuthLink>
+        {showHelp ? (
+          <p role="status" className="hairline p-3 text-xs text-ink">
+            {t("forgot_password_help")}
+          </p>
+        ) : null}
+      </div>
+    </AuthLayout>
   );
 }

@@ -73,8 +73,7 @@ it for Docker/orchestrator healthchecks and load-balancer membership.
 - [ ] Configure the healthcheck to use `/health/ready`.
 - [ ] Remove bootstrap admin variables after the first successful login.
 - [ ] Review the known limitations in `docs/SECURITY.md` (single
-      approver, no login rate limiting, `RESTORE VERIFYONLY`, npm audit
-      advisories).
+      approver, no login rate limiting, `RESTORE VERIFYONLY`).
 
 ## Switch from mock LLM to real Ollama
 

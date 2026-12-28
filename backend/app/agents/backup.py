@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pyodbc
 
+from app.database.url import build_odbc_string
 from app.schemas.discovery import ConnectionDetails
 
 DEFAULT_BACKUP_DIR = "./backups"
@@ -78,17 +79,18 @@ class BackupResult:
 class BackupAgent:
     """Run native ``BACKUP DATABASE`` against a target MSSQL instance."""
 
-def __init__(
-    self,
-    backup_dir: str | os.PathLike[str] = DEFAULT_BACKUP_DIR,
-    keep: int = DEFAULT_KEEP,
-    server_backup_dir: str = "/var/opt/mssql/backups",
-) -> None:
-    self._raw_dir = os.fspath(backup_dir)
-    self._server_dir = server_backup_dir
-    self._backup_dir = Path(self._raw_dir).resolve()
-    self._keep = max(1, int(keep))
-    self._backup_dir.mkdir(parents=True, exist_ok=True)
+    def __init__(
+        self,
+        backup_dir: str | os.PathLike[str] = DEFAULT_BACKUP_DIR,
+        keep: int = DEFAULT_KEEP,
+        server_backup_dir: str = "/var/opt/mssql/backups",
+    ) -> None:
+        self._raw_dir = os.fspath(backup_dir)
+        self._server_dir = server_backup_dir
+        self._backup_dir = Path(self._raw_dir).resolve()
+        self._keep = max(1, int(keep))
+        self._backup_dir.mkdir(parents=True, exist_ok=True)
+
     @property
     def backup_dir(self) -> Path:
         return self._backup_dir
@@ -127,24 +129,9 @@ def __init__(
         out = self._backup_dir / f"{db}_{ts}.bak"
         backup_path = _normalize_backup_path(out)
 
-        # Build a pyodbc DSN directly. We deliberately do NOT use the
-        # SQLAlchemy URL builder because BACKUP DATABASE / RESTORE
-        # VERIFYONLY want a plain ODBC connection string, and the
-        # driver name is per-machine.
-        server = details.host if details.auth_type == "windows" and details.port == 1433 else f"{details.host},{details.port}"
-        auth = (
-            "Trusted_Connection=yes;"
-            if details.auth_type == "windows"
-            else f"UID={details.username};PWD={details.password.get_secret_value()};"
-        )
-        conn_str = (
-            f"DRIVER={{{details.driver}}};"
-            f"SERVER={server};"
-            f"{auth}"
-            f"Encrypt={'yes' if details.encrypt else 'no'};"
-            f"TrustServerCertificate={'yes' if details.trust_server_certificate else 'no'};"
-            f"Connection Timeout={details.timeout_seconds};"
-        )
+        # A plain ODBC string, not the SQLAlchemy URL: BACKUP DATABASE needs
+        # a raw autocommit pyodbc connection.
+        conn_str = build_odbc_string(details, database="master")
         # Use a dedicated autocommit=True connection for BACKUP DATABASE.
         try:
             conn = pyodbc.connect(conn_str, autocommit=True, timeout=details.timeout_seconds)
@@ -170,12 +157,18 @@ def __init__(
             # hand the server the POSIX form it actually executes.
             server_path = server_backup_path(self._server_dir, str(out))
             safe_path = server_path.replace("'", "''")
-            sql = (
-                f"BACKUP DATABASE [{db}] TO DISK = N'{safe_path}' " "WITH INIT, FORMAT, COMPRESSION"
-            )
+            sql = f"BACKUP DATABASE [{db}] TO DISK = N'{safe_path}' WITH INIT, FORMAT"
             try:
                 cur = conn.cursor()
-                cur.execute(sql)
+                try:
+                    cur.execute(f"{sql}, COMPRESSION")
+                except pyodbc.Error as exc:
+                    # 1844: SQL Server Express does not support compression.
+                    if "(1844)" not in str(exc):
+                        raise
+                    cur.close()
+                    cur = conn.cursor()
+                    cur.execute(sql)
                 # BACKUP DATABASE returns multiple result sets; consume them.
                 while cur.nextset():
                     pass
