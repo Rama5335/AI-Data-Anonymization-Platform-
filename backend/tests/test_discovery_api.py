@@ -89,7 +89,9 @@ def test_test_connection_translates_driver_failure_to_503(monkeypatch, tmp_path)
             "/discovery/test-connection", headers=_auth_token(user_id), json=_details()
         )
     assert response.status_code == 503
-    assert "boom" in response.json()["detail"]
+    # Driver text stays in the server log; the client gets a safe message.
+    assert "boom" not in response.text
+    assert response.json()["code"] == "sql_error"
     assert fake_client.disposed is True
 
 
@@ -153,13 +155,9 @@ def test_list_objects_translates_client_validation_error(monkeypatch, tmp_path) 
     assert response.status_code == 400
 
 
-def test_list_databases_translates_driver_failure_to_redacted_503(
-    monkeypatch, tmp_path
-) -> None:
+def test_list_databases_translates_driver_failure_to_redacted_503(monkeypatch, tmp_path) -> None:
     user_id = _seed_user(monkeypatch, tmp_path)
-    fake_client = _FakeClient(
-        raise_on_databases=RuntimeError("login failed PWD=SuperSecret123")
-    )
+    fake_client = _FakeClient(raise_on_databases=RuntimeError("login failed PWD=SuperSecret123"))
     with patch("app.api.discovery.MssqlDiscoveryClient", return_value=fake_client):
         response = client.post(
             "/discovery/databases", headers=_auth_token(user_id), json=_details()
@@ -171,13 +169,9 @@ def test_list_databases_translates_driver_failure_to_redacted_503(
 
 def test_list_schemas_translates_driver_failure_to_redacted_503(monkeypatch, tmp_path) -> None:
     user_id = _seed_user(monkeypatch, tmp_path)
-    fake_client = _FakeClient(
-        raise_on_schemas=RuntimeError("login failed password=SuperSecret123")
-    )
+    fake_client = _FakeClient(raise_on_schemas=RuntimeError("login failed password=SuperSecret123"))
     with patch("app.api.discovery.MssqlDiscoveryClient", return_value=fake_client):
-        response = client.post(
-            "/discovery/schemas", headers=_auth_token(user_id), json=_details()
-        )
+        response = client.post("/discovery/schemas", headers=_auth_token(user_id), json=_details())
     assert response.status_code == 503
     assert "SuperSecret123" not in response.text
     assert fake_client.disposed is True
@@ -195,17 +189,17 @@ def test_discovery_requires_authentication(monkeypatch, tmp_path) -> None:
     """Ensure all discovery endpoints require authentication."""
     _setup(monkeypatch, tmp_path)
     payload = _details()
-    
+
     # Test without auth header
     r1 = client.post("/discovery/test-connection", json=payload)
     assert r1.status_code == 401
-    
+
     r2 = client.post("/discovery/databases", json=payload)
     assert r2.status_code == 401
-    
+
     r3 = client.post("/discovery/schemas", json=payload)
     assert r3.status_code == 401
-    
+
     r4 = client.post("/discovery/objects?object_type=TABLE", json=payload)
     assert r4.status_code == 401
 
@@ -213,17 +207,17 @@ def test_discovery_requires_authentication(monkeypatch, tmp_path) -> None:
 def test_connection_details_validation(monkeypatch, tmp_path) -> None:
     """Ensure connection details are properly validated."""
     user_id = _seed_user(monkeypatch, tmp_path)
-    
+
     # Invalid port
     payload = _details(port=70000)
     r1 = client.post("/discovery/test-connection", headers=_auth_token(user_id), json=payload)
     assert r1.status_code == 422
-    
+
     # Invalid auth_type
     payload = _details(auth_type="invalid")
     r2 = client.post("/discovery/test-connection", headers=_auth_token(user_id), json=payload)
     assert r2.status_code == 422
-    
+
     # Empty host
     payload = _details(host="")
     r3 = client.post("/discovery/test-connection", headers=_auth_token(user_id), json=payload)
@@ -233,7 +227,7 @@ def test_connection_details_validation(monkeypatch, tmp_path) -> None:
 def test_password_never_appears_in_logs_or_responses(monkeypatch, tmp_path) -> None:
     """Critical security test: ensure passwords are never exposed."""
     user_id = _seed_user(monkeypatch, tmp_path)
-    
+
     # Create a fake client that raises an error containing password-like data
     fake_client = _FakeClient(
         raise_on_test=RuntimeError(
@@ -241,24 +235,24 @@ def test_password_never_appears_in_logs_or_responses(monkeypatch, tmp_path) -> N
             "Server=localhost;UID=sa;PWD=MyVerySecretPassword123!;Database=test"
         )
     )
-    
+
     with patch("app.api.discovery.MssqlDiscoveryClient", return_value=fake_client):
         response = client.post(
             "/discovery/test-connection",
             headers=_auth_token(user_id),
             json=_details(password="MyVerySecretPassword123!"),
         )
-    
+
     # Response should be 503 (service unavailable)
     assert response.status_code == 503
-    
+
     # The password should NEVER appear in the response
     response_text = response.text.lower()
     assert "myverysecretpassword123" not in response_text
     assert "secretpassword" not in response_text
-    
-    # Should contain redaction marker
-    assert "[REDACTED]" in response.text.upper()
+
+    # Driver text is not returned at all, only a safe coded message.
+    assert response.json()["code"] == "sql_error"
 
 
 def test_list_objects_with_views(monkeypatch, tmp_path) -> None:
@@ -285,16 +279,16 @@ def test_windows_auth_does_not_require_password(monkeypatch, tmp_path) -> None:
     """Windows authentication should work without explicit password."""
     user_id = _seed_user(monkeypatch, tmp_path)
     fake_client = _FakeClient()
-    
+
     payload = _details(auth_type="windows", username=None, password=None)
-    
+
     with patch("app.api.discovery.MssqlDiscoveryClient", return_value=fake_client):
         response = client.post(
             "/discovery/test-connection",
             headers=_auth_token(user_id),
             json=payload,
         )
-    
+
     # Should succeed (Windows auth doesn't need explicit credentials)
     assert response.status_code == 200
 

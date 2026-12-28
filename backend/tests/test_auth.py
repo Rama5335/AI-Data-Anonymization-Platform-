@@ -203,7 +203,9 @@ def test_bootstrap_admin_created_on_first_login(monkeypatch, tmp_path):
     Base.metadata.create_all(sess.get_engine())
 
     # First call to login should create the admin and succeed.
-    r = client.post("/auth/login", json={"username": "root", "password": "CHANGE_ME_ADMIN_PASSWORD"})
+    r = client.post(
+        "/auth/login", json={"username": "root", "password": "CHANGE_ME_ADMIN_PASSWORD"}
+    )
     assert r.status_code == 200, r.text
     assert r.json()["user"]["role"] == "admin"
 
@@ -325,7 +327,7 @@ def test_register_and_login_flow(monkeypatch, tmp_path):
     )
     assert r_reg.status_code == 201, r_reg.text
     user_id = r_reg.json()["id"]
-    
+
     # Login with the newly registered user
     r_login = client.post(
         "/auth/login",
@@ -348,14 +350,14 @@ def test_registered_user_cannot_create_admin_account(monkeypatch, tmp_path):
         json={"username": "regularuser", "password": "regular-pwd-123", "role": "user"},
     )
     assert r_reg.status_code == 201
-    
+
     # Login
     r_login = client.post(
         "/auth/login",
         json={"username": "regularuser", "password": "regular-pwd-123"},
     )
     token = r_login.json()["access_token"]
-    
+
     # Try to create an admin user (should fail)
     r_create = client.post(
         "/users",
@@ -363,4 +365,3 @@ def test_registered_user_cannot_create_admin_account(monkeypatch, tmp_path):
         json={"username": "newadmin", "password": "admin-pwd-123", "role": "admin"},
     )
     assert r_create.status_code == 403  # Forbidden
-

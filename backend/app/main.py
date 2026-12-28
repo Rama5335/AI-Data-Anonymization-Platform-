@@ -11,6 +11,7 @@ from app.api.auth import router as auth_router
 from app.api.backups import router as backups_router
 from app.api.classification import router as classification_router
 from app.api.discovery import router as discovery_router
+from app.api.errors import ApiError, api_error_handler
 from app.api.masking import router as masking_router
 from app.api.sampling import router as sampling_router
 from app.api.schema import router as schema_router
@@ -81,6 +82,7 @@ def create_application() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    application.add_exception_handler(ApiError, api_error_handler)
     application.add_api_route("/health", health_check, methods=["GET"], include_in_schema=False)
     application.add_api_route(
         "/health/ready", readiness_check, methods=["GET"], include_in_schema=False

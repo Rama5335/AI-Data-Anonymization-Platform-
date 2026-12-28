@@ -25,7 +25,10 @@ def check(label: str, cond: bool, detail: str = ""):
 
 # --- 1. Login as bootstrap admin ---
 print("\n=== 1. Auth ===")
-r = requests.post(f"{BASE}/auth/login", json={"username": "root", "password": os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "CHANGE_ME")})
+r = requests.post(
+    f"{BASE}/auth/login",
+    json={"username": "root", "password": os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "CHANGE_ME")},
+)
 check("POST /auth/login returns 200", r.status_code == 200, f"status={r.status_code}")
 token = r.json().get("access_token", "")
 check("access_token present", bool(token))

@@ -38,7 +38,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8765
 
 # 2) Yerel LLM
 ollama serve
-ollama pull qwen2.5:7b
+ollama pull qwen2.5:7b           # run.bat için: qwen2.5:7b-instruct
 
 # 3) Frontend
 cd ../frontend
@@ -80,6 +80,5 @@ değişkenlerini kaldırın.
 
 ## Bilinen sınırlamalar
 
-Tek onaylayıcı modeli, `/auth/login` için hız sınırı/kilit bulunmaması,
-`RESTORE VERIFYONLY`'nin test-restore olmaması ve frontend bağımlılıklarındaki
-`npm audit` uyarıları. Ayrıntılar: [`docs/SECURITY.md`](docs/SECURITY.md).
+Tek onaylayıcı modeli, `/auth/login` için hız sınırı/kilit bulunmaması
+ve `RESTORE VERIFYONLY`'nin test-restore olmaması. Ayrıntılar: [`docs/SECURITY.md`](docs/SECURITY.md).

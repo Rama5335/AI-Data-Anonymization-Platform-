@@ -22,7 +22,7 @@ def upgrade() -> None:
     op.create_table(
         "users",
         _id_column(),
-        sa.Column("username", sa.String(128), nullable=False, unique=True),
+        sa.Column("username", sa.Unicode(128), nullable=False, unique=True),
         sa.Column("password_hash", sa.String(512), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
@@ -31,8 +31,8 @@ def upgrade() -> None:
     op.create_table(
         "servers",
         _id_column(),
-        sa.Column("name", sa.String(128), nullable=False, unique=True),
-        sa.Column("host", sa.String(255), nullable=False),
+        sa.Column("name", sa.Unicode(128), nullable=False, unique=True),
+        sa.Column("host", sa.Unicode(255), nullable=False),
         sa.Column("port", sa.Integer(), nullable=False),
         sa.Column("auth_type", sa.String(32), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
@@ -44,7 +44,7 @@ def upgrade() -> None:
         sa.Column(
             "server_id", sa.String(36), sa.ForeignKey("servers.id"), nullable=False
         ),
-        sa.Column("database_name", sa.String(128), nullable=False),
+        sa.Column("database_name", sa.Unicode(128), nullable=False),
         sa.Column("encrypted_connection_string", sa.Text(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
@@ -76,12 +76,12 @@ def upgrade() -> None:
         "classification_results",
         _id_column(),
         sa.Column("job_id", sa.String(36), sa.ForeignKey("jobs.id"), nullable=False),
-        sa.Column("schema_name", sa.String(128), nullable=False),
-        sa.Column("table_name", sa.String(128), nullable=False),
-        sa.Column("column_name", sa.String(128), nullable=False),
+        sa.Column("schema_name", sa.Unicode(128), nullable=False),
+        sa.Column("table_name", sa.Unicode(128), nullable=False),
+        sa.Column("column_name", sa.Unicode(128), nullable=False),
         sa.Column("sensitivity", sa.String(64), nullable=False),
         sa.Column("confidence", sa.Float(), nullable=False),
-        sa.Column("reasoning", sa.Text(), nullable=False),
+        sa.Column("reasoning", sa.UnicodeText(), nullable=False),
         sa.Column("suggested_strategy", sa.String(64), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
@@ -103,7 +103,7 @@ def upgrade() -> None:
         ),
         sa.Column("decision", sa.String(32), nullable=False),
         sa.Column("masking_strategy", sa.String(64), nullable=True),
-        sa.Column("comment", sa.Text(), nullable=True),
+        sa.Column("comment", sa.UnicodeText(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     )
@@ -130,7 +130,7 @@ def upgrade() -> None:
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("status", sa.String(32), nullable=False),
-        sa.Column("error_summary", sa.Text(), nullable=True),
+        sa.Column("error_summary", sa.UnicodeText(), nullable=True),
     )
 
 

@@ -36,17 +36,19 @@ print("=" * 70)
 
 try:
     import pyodbc
-    
+
     drivers = pyodbc.drivers()
     print(f"\nFound {len(drivers)} ODBC driver(s):")
     for driver in drivers:
         print(f"  {'✅' if 'SQL Server' in driver else '  '} {driver}")
-    
+
     if "ODBC Driver 18 for SQL Server" in drivers:
         print("\n✅ Required driver 'ODBC Driver 18 for SQL Server' is installed")
     else:
         print("\n❌ Required driver 'ODBC Driver 18 for SQL Server' is NOT installed")
-        print("   Install from: https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server")
+        print(
+            "   Install from: https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server"
+        )
         sys.exit(1)
 except ImportError:
     print("❌ pyodbc module not found. Install with: pip install pyodbc")
@@ -74,7 +76,7 @@ try:
     cursor = conn.cursor()
     cursor.execute("SELECT @@VERSION")
     version = cursor.fetchone()[0]
-    print(f"\n✅ Direct pyodbc connection SUCCESSFUL!")
+    print("\n✅ Direct pyodbc connection SUCCESSFUL!")
     print(f"   SQL Server Version: {version.split()[0]} {version.split()[1]}")
     cursor.close()
     conn.close()
@@ -82,9 +84,9 @@ try:
 except pyodbc.Error as e:
     error_code = e.args[0] if e.args else "Unknown"
     error_msg = e.args[1] if len(e.args) > 1 else str(e)
-    print(f"\n❌ Connection failed!")
+    print("\n❌ Connection failed!")
     print(f"   Error Code: {error_code}")
-    
+
     if error_code == "IM002":
         print("   ❌ IM002 = Data source name not found (driver issue)")
         print("\n   Troubleshooting:")
@@ -107,7 +109,7 @@ except pyodbc.Error as e:
         print("   3. Firewall allows connection to port 1434")
     else:
         print(f"   Full error: {error_msg}")
-    
+
     pyodbc_success = error_code == "28000"
 
 if not pyodbc_success:
@@ -121,7 +123,7 @@ print("=" * 70)
 try:
     from app.database.url import build_mssql_url
     from app.schemas.discovery import ConnectionDetails
-    
+
     details = ConnectionDetails(
         host=HOST,
         port=PORT,
@@ -134,31 +136,31 @@ try:
         trust_server_certificate=True,
         timeout_seconds=5,
     )
-    
+
     url = build_mssql_url(details)
-    print(f"\n✅ URL built successfully")
+    print("\n✅ URL built successfully")
     print(f"   Driver name: {url.drivername}")
     print(f"   Has odbc_connect: {'odbc_connect' in url.query}")
-    
+
     # Test engine creation
     from sqlalchemy import create_engine, text
-    
+
     engine = create_engine(url)
-    print(f"\n✅ SQLAlchemy engine created successfully")
-    
+    print("\n✅ SQLAlchemy engine created successfully")
+
     # Try actual connection
     with engine.connect() as conn:
         result = conn.execute(text("SELECT @@VERSION"))
         version = result.scalar()
-        print(f"\n✅ SQLAlchemy connection SUCCESSFUL!")
+        print("\n✅ SQLAlchemy connection SUCCESSFUL!")
         print(f"   SQL Server: {version.split()[0]} {version.split()[1]}")
-    
+
     engine.dispose()
-    
+
 except Exception as e:
     print(f"\n❌ SQLAlchemy test failed: {type(e).__name__}")
     error_msg = str(e)
-    
+
     if "IM002" in error_msg:
         print("   ❌ IM002 error in SQLAlchemy layer")
         print("   This should not happen if direct pyodbc works!")
@@ -173,18 +175,19 @@ print("=" * 70)
 
 try:
     from fastapi.testclient import TestClient
+
     from app.main import app
     from app.models.entities import User
     from app.security.deps import get_current_user
-    
+
     # Mock authentication
     def mock_get_current_user():
         return User(id=1, username="testuser", role="user")
-    
+
     app.dependency_overrides[get_current_user] = mock_get_current_user
-    
+
     client = TestClient(app)
-    
+
     payload = {
         "host": HOST,
         "port": PORT,
@@ -197,17 +200,17 @@ try:
         "trust_server_certificate": True,
         "timeout_seconds": 5,
     }
-    
-    print(f"\nTesting POST /discovery/test-connection...")
+
+    print("\nTesting POST /discovery/test-connection...")
     response = client.post("/discovery/test-connection", json=payload)
-    
+
     print(f"\n   Status Code: {response.status_code}")
-    
+
     if response.status_code == 200:
         print("   ✅ API connection test SUCCESSFUL!")
     elif response.status_code == 503:
         detail = response.json().get("detail", "")
-        
+
         if "IM002" in detail:
             print("   ❌ IM002 error in API endpoint")
             print("   This is unexpected if previous tests passed!")
@@ -216,9 +219,9 @@ try:
         else:
             print(f"   ⚠️  Service unavailable: {detail}")
     else:
-        print(f"   ⚠️  Unexpected status code")
+        print("   ⚠️  Unexpected status code")
         print(f"   Response: {response.json()}")
-    
+
 except Exception as e:
     print(f"\n❌ API test failed: {type(e).__name__}: {e}")
 

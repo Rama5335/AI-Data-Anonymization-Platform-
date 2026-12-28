@@ -1,6 +1,12 @@
 """Schemas for read-only discovery endpoints and server metadata."""
 
-from pydantic import BaseModel, Field, SecretStr
+import re
+
+from pydantic import BaseModel, Field, SecretStr, field_validator
+
+# Characters that delimit ODBC connection-string attributes, plus control
+# characters. They are never valid in a host, driver or database name here.
+_ODBC_DELIMITERS = re.compile(r"[;{}\x00-\x1f]")
 
 
 class ServerRegistration(BaseModel):
@@ -30,6 +36,27 @@ class ConnectionDetails(BaseModel):
     encrypt: bool = True
     trust_server_certificate: bool = False
     timeout_seconds: int = Field(default=15, ge=1, le=120)
+
+    @field_validator("host", "username", "database", mode="before")
+    @classmethod
+    def _trim(cls, value: object) -> object:
+        """Ignore spaces around pasted values; only spaces count as empty."""
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("host", "database", "driver")
+    @classmethod
+    def _reject_odbc_delimiters(cls, value: str | None) -> str | None:
+        if value is not None and _ODBC_DELIMITERS.search(value):
+            raise ValueError("must not contain ';', '{', '}' or control characters")
+        return value
+
+    @field_validator("driver")
+    @classmethod
+    def _reject_driver_paths(cls, value: str) -> str:
+        # ODBC accepts a library path as the driver; only names are allowed.
+        if "/" in value or "\\" in value:
+            raise ValueError("must be an installed driver name, not a path")
+        return value
 
 
 class ConnectionTestResult(BaseModel):

@@ -109,7 +109,7 @@ def test_list_backups(tmp_path):
 def test_backup_rejects_unsafe_database_name(tmp_path):
     agent = BackupAgent(backup_dir=tmp_path, keep=3)
     with pytest.raises(BackupError, match="safety check"):
-        agent.backup(_conn(database="master; DROP DATABASE foo"))
+        agent.backup(_conn(), database="master; DROP DATABASE foo")
 
 
 def test_backup_requires_sql_credentials(tmp_path):
@@ -119,7 +119,7 @@ def test_backup_requires_sql_credentials(tmp_path):
     bad = ConnectionDetails(
         host="127.0.0.1",
         port=1433,
-            auth_type="sql",
+        auth_type="sql",
         username=None,
         password=None,
         database="anonymizer_app",

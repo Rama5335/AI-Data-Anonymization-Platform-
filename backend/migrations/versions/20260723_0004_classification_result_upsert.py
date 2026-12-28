@@ -25,7 +25,7 @@ def upgrade() -> None:
     )
     op.add_column(
         "classification_results",
-        sa.Column("error", sa.Text(), nullable=True),
+        sa.Column("error", sa.UnicodeText(), nullable=True),
     )
     with op.batch_alter_table("classification_results") as batch_op:
         batch_op.create_unique_constraint(

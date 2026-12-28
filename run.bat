@@ -29,7 +29,7 @@ set "BASE=%BASE:\=/%"
 set DATABASE_URL=sqlite:///%BASE%backend/app.db
 set LLM_PROVIDER=ollama
 set OLLAMA_BASE_URL=http://127.0.0.1:11434
-set OLLAMA_MODEL=qwen2.5:7b-instruct
+if "%OLLAMA_MODEL%"=="" set OLLAMA_MODEL=qwen2.5:7b-instruct
 set BACKUP_DIR=%BASE%backups
 set BACKUP_KEEP=5
 
@@ -37,6 +37,27 @@ set BACKUP_KEEP=5
 :: then remove them after the first successful login.
 :: set BOOTSTRAP_ADMIN_USERNAME=admin
 :: set BOOTSTRAP_ADMIN_PASSWORD=change-me
+
+:: ---- Installed? ----
+if not exist "%~dp0backend\.cpython311-venv\Scripts\python.exe" (
+  echo [ERROR] The backend is not installed yet. In the "backend" folder run:
+  echo         python -m venv .cpython311-venv
+  echo         .\.cpython311-venv\Scripts\python.exe -m pip install -e ".[dev]"
+  goto :fail
+)
+if not exist "%~dp0frontend\node_modules\.bin\vite.cmd" (
+  echo [ERROR] The frontend is not installed yet. In the "frontend" folder run:
+  echo         npm ci
+  goto :fail
+)
+
+:: ---- Create or update the app database ----
+echo Preparing the app database...
+pushd "%~dp0backend"
+".\.cpython311-venv\Scripts\python.exe" -m alembic upgrade head
+if errorlevel 1 echo [WARNING] The app database could not be updated. If sign-in fails, see the message above.
+popd
+echo.
 
 :: ---- Start Backend (API server) ----
 echo [1/2] Starting Backend API on http://127.0.0.1:8765 ...
@@ -57,6 +78,7 @@ echo   Both servers are running!
 echo.
 echo   Frontend:  http://127.0.0.1:5174
 echo   Backend:   http://127.0.0.1:8765
+echo   AI model:  %OLLAMA_MODEL%   [first time: ollama pull %OLLAMA_MODEL%]
 echo.
 echo   Login:     use your own BOOTSTRAP_ADMIN_* credentials
 echo ================================================

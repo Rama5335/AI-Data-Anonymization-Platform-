@@ -211,6 +211,7 @@ export type AuditRow = {
   id: string;
   occurred_at: string;
   user_id: string | null;
+  username: string | null;
   job_id: string | null;
   event_type: string;
   outcome: string;
@@ -219,6 +220,13 @@ export type AuditRow = {
 
 export type AuditList = {
   items: AuditRow[];
+  /** All rows that match, not only this page. */
+  total: number;
+};
+
+export type AuditFilters = {
+  event_types: string[];
+  outcomes: string[];
 };
 
 export type WorkflowState = {
@@ -230,11 +238,29 @@ export type WorkflowState = {
   notes: string | null;
 };
 
+/** What was really done in a job, and how it ended. */
+export type JobProgress = {
+  job_id: string;
+  database: string;
+  requested_by: string;
+  created_at: string;
+  tables: number;
+  columns: number;
+  classified: number;
+  pending: number;
+  approved: number;
+  backup_ready: boolean;
+  result: "none" | "applied" | "failed" | "restored";
+  result_at: string | null;
+  rows_updated: number | null;
+};
+
 export type AuthUser = {
   id: string;
   username: string;
   role: string;
   is_active: boolean;
+  created_at: string;
 };
 
 export type LoginRequest = {
@@ -290,6 +316,7 @@ export type ProbeServerResult = {
   reachable: boolean;
   databases: string[] | null;
   error: string | null;
+  error_code: string | null;
 };
 
 export type ClassificationReport = {

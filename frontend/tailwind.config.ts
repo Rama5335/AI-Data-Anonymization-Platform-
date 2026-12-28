@@ -10,9 +10,9 @@ const config: Config = {
         paper: "#FFF7FB",
         card: "#FFFFFF",
         rule: "#F0DFEA",
-        accent: "#DB2777",
+        accent: "#BE185D",
         flag: "#BE123C",
-        mute: "#8B7788",
+        mute: "#6E5A6B",
       },
       fontFamily: {
         display: ['"IBM Plex Serif"', "ui-serif", "Georgia", "serif"],

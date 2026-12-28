@@ -50,7 +50,14 @@ _UNSAFE_IDENT = re.compile(r"[^A-Za-z0-9_]")
 
 
 class UpdateError(Exception):
-    """Raised on any failure during a Safe Update."""
+    """Raised on any failure during a Safe Update.
+
+    ``code`` identifies the reason so the UI can explain it in its language.
+    """
+
+    def __init__(self, message: str, code: str = "update_refused") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass
@@ -125,10 +132,10 @@ class SafeUpdateAgent:
         try:
             ctx = orch.load(job_id)
         except MaskingOrchestratorError as exc:
-            raise UpdateError(f"Cannot plan update: {exc}") from exc
+            raise UpdateError(f"Cannot plan update: {exc}", "masking_unavailable") from exc
         specs = ctx._column_specs  # type: ignore[attr-defined]
         if not specs:
-            raise UpdateError("No approved columns to update.")
+            raise UpdateError("No approved columns to update.", "no_approved_columns")
         plans: list[UpdatePlan] = []
         for (table, column), spec in sorted(specs.items()):
             count = self._count_rows(target_database, table)
@@ -194,7 +201,9 @@ class SafeUpdateAgent:
         is touched, and is audited.
         """
         if not dry_run and not confirm:
-            raise UpdateError("apply() requires confirm=True (or dry_run=True).")
+            raise UpdateError(
+                "apply() requires confirm=True (or dry_run=True).", "update_not_confirmed"
+            )
 
         if not expected_backup_path and not dry_run:
             self._audit_gate_failure(
@@ -206,7 +215,8 @@ class SafeUpdateAgent:
             )
             raise UpdateError(
                 "Refusing to UPDATE without an expected_backup_path from Phase 9. "
-                "Run /backups first and pass the path back."
+                "Run /backups first and pass the path back.",
+                "missing_backup_path",
             )
 
         if not dry_run:
@@ -243,7 +253,7 @@ class SafeUpdateAgent:
                 user_id=user_id,
                 details={"reason": "masking_load_failed", "error": str(exc)},
             )
-            raise UpdateError(f"Cannot load masking context: {exc}") from exc
+            raise UpdateError(f"Cannot load masking context: {exc}", "masking_unavailable") from exc
 
         specs = ctx._column_specs  # type: ignore[attr-defined]
         if not specs:
@@ -254,7 +264,7 @@ class SafeUpdateAgent:
                 user_id=user_id,
                 details={"reason": "no_approved_columns"},
             )
-            raise UpdateError("No approved columns to update.")
+            raise UpdateError("No approved columns to update.", "no_approved_columns")
 
         # Pre-batch LLM anonymization for columns using LLM Anonymize strategy.
         llm_columns = [
@@ -420,7 +430,7 @@ class SafeUpdateAgent:
                 error=message,
                 backup_path=expected_backup_path,
             )
-            raise UpdateError(message)
+            raise UpdateError(message, reason)
 
         path = _normalize_backup_path(expected_backup_path)
         if not _is_under_backup_dir(path):
@@ -535,7 +545,11 @@ class SafeUpdateAgent:
 
     def _count_rows(self, target_database: str, table: str) -> int:
         conn_str = re.sub(
-            r"DATABASE=[^;]*", f"DATABASE={target_database}", self._conn_str, flags=re.IGNORECASE
+            r"DATABASE=[^;]*",
+            lambda _match: f"DATABASE={target_database}",
+            self._conn_str,
+            count=1,  # DATABASE precedes the credentials; never rewrite a password
+            flags=re.IGNORECASE,
         )
         with pyodbc.connect(conn_str, autocommit=True, timeout=10) as conn:
             cur = conn.cursor()
@@ -557,7 +571,7 @@ def _safe_rollback(conn) -> tuple[bool, str | None]:
 def _q(identifier: str) -> str:
     """Bracket-quote a SQL Server identifier after a safety check."""
     if _UNSAFE_IDENT.search(identifier):
-        raise UpdateError(f"Refusing to use unsafe identifier: {identifier!r}")
+        raise UpdateError(f"Refusing to use unsafe identifier: {identifier!r}", "unsafe_identifier")
     return f"[{identifier.replace(']', ']]')}]"
 
 
@@ -697,7 +711,8 @@ def _validate_batch(
         raise UpdateError(
             f"Post-update validation failed for {table}.{column}: "
             f"{len(failures)} row(s) did not receive the expected masked "
-            f"value (pk: {sample}); transaction will be rolled back."
+            f"value (pk: {sample}); transaction will be rolled back.",
+            "update_validation_failed",
         )
 
 

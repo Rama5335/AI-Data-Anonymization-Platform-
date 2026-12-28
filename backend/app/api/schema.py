@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.schema import SchemaAgent
+from app.api.errors import driver_error, invalid_connection
 from app.database.mssql import MssqlDiscoveryClient
 from app.database.schema_reader import MssqlSchemaReader
 from app.database.session import session_scope
@@ -35,7 +36,6 @@ from app.schemas.schema import (
     SchemaDiscoveryResponse,
 )
 from app.security.deps import get_current_user
-from app.security.redaction import redact_text
 
 router = APIRouter(prefix="/schema", tags=["schema"])
 
@@ -99,7 +99,7 @@ def discover_schema(
     try:
         target_url = build_mssql_url(request.connection)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise invalid_connection(exc) from exc
 
     session = _get_session()
     try:
@@ -155,11 +155,7 @@ def discover_schema(
             result = agent.discover(job.id, request.connection.database or "master")
         except Exception as exc:  # noqa: BLE001 - surface as 503
             session.rollback()
-            raise HTTPException(
-                status_code=503,
-                # Driver errors can embed connection-string fragments.
-                detail=f"Schema discovery failed: {redact_text(str(exc))}",
-            ) from exc
+            raise driver_error(exc) from exc
         finally:
             discovery.dispose()
             reader.dispose()

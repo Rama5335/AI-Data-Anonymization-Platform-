@@ -153,13 +153,17 @@ def build_anonymize_user_prompt(
         f"  strategy hint: {strategy}",
         "",
     ]
-    
+
     # Add specific instructions for Email columns
     if sensitivity.lower() == "email" or "email" in column_name.lower():
-        lines.append("IMPORTANT: This is an EMAIL column. Each anonymized value MUST be a valid email address.")
-        lines.append("Generate realistic email addresses like: john.doe@example.com, jane.smith@company.org")
+        lines.append(
+            "IMPORTANT: This is an EMAIL column. Each anonymized value MUST be a valid email address."
+        )
+        lines.append(
+            "Generate realistic email addresses like: john.doe@example.com, jane.smith@company.org"
+        )
         lines.append("")
-    
+
     lines.append("Values to anonymize (in order):")
     for i, v in enumerate(values, start=1):
         lines.append(f"  {i}. {repr(v) if v is not None else 'null'}")

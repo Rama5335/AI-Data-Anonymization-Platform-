@@ -11,17 +11,17 @@ not in the request body. The user is the gatekeeper.
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.agents.backup import BackupAgent, BackupError, _normalize_backup_path
+from app.api.errors import ApiError, driver_error
 from app.core.config import get_settings
 from app.database.session import session_scope
 from app.models.entities import BackupRecord, User
 from app.schemas.discovery import ConnectionDetails
 from app.security.deps import require_role
-from app.security.redaction import redact_text
 
 router = APIRouter(prefix="/backups", tags=["backups"])
 
@@ -71,10 +71,10 @@ class BackupListOut(BaseModel):
 def _agent() -> BackupAgent:
     settings = get_settings()
     return BackupAgent(
-    backup_dir=settings.backup_dir,
-    keep=settings.backup_keep,
-    server_backup_dir=settings.backup_server_dir,
-)
+        backup_dir=settings.backup_dir,
+        keep=settings.backup_keep,
+        server_backup_dir=settings.backup_server_dir,
+    )
 
 
 @router.post("", response_model=BackupResultOut)
@@ -99,9 +99,14 @@ def run_backup(req: BackupRequest, user: User = Depends(require_role("admin"))) 
             created_by_user_id=user.id,
         )
     except BackupError as exc:
-        # ``BackupError`` may embed driver text; redact so a
-        # connection string or password can never leave the API.
-        raise HTTPException(status_code=503, detail=redact_text(str(exc))) from exc
+        if exc.__cause__ is None:
+            # Raised by our own input checks; the text is safe to show.
+            raise ApiError(422, "backup_invalid", str(exc)) from exc
+        raise driver_error(
+            exc,
+            fallback_code="backup_failed",
+            fallback_detail="The backup could not be created or verified.",
+        ) from exc
     return BackupResultOut(
         database=result.database,
         backup_path=result.backup_path,

@@ -1,344 +1,228 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import type { Server, CreateServerRequest, ProbeServerResult } from "../lib/types";
+import { t } from "../lib/messages";
+import type { Server } from "../lib/types";
+import { ErrorBox } from "./ErrorBox";
+import { ServerForm } from "./ServerForm";
+import { ServerProbe } from "./ServerProbe";
 
-type Draft = {
-  id?: string;
-  name: string;
-  host: string;
-  port: number;
-  auth_type: "sql" | "windows";
+type Props = {
+  onActivate: (server: Server) => void;
+  activeServerId: string | null;
+  isAdmin: boolean;
 };
 
-const EMPTY_DRAFT: Draft = { name: "", host: "", port: 1433, auth_type: "sql" };
+type Panel = { kind: "new" } | { kind: "edit" | "probe"; server: Server } | null;
 
-export function ServersTab({
-  onActivate,
-  activeServerId,
-  isAdmin = false,
-}: {
-  onActivate?: (s: Server) => void;
-  activeServerId?: string | null;
-  isAdmin?: boolean;
-}) {
-  const [servers, setServers] = useState<Server[]>([]);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [probeResult, setProbeResult] = useState<ProbeServerResult | null>(null);
-  const [probeFor, setProbeFor] = useState<string | null>(null);
-  const [probeUser, setProbeUser] = useState<string>("sa");
-  const [probePass, setProbePass] = useState<string>("");
-  const [busy, setBusy] = useState<boolean>(false);
-  const [msg, setMsg] = useState<string | null>(null);
+export function ServersTab({ onActivate, activeServerId, isAdmin }: Props) {
+  // ``null`` until the first answer: "loading" is not "0 servers".
+  const [servers, setServers] = useState<Server[] | null>(null);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [panelId, setPanelId] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const dirty = useRef(false);
+  const newButton = useRef<HTMLButtonElement>(null);
+  const returnFocusTo = useRef<HTMLElement | null>(null);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     setBusy(true);
     try {
-      const list = await api.listServers();
-      setServers(list);
+      setServers(await api.listServers());
       setError(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  const setDirty = useCallback((value: boolean) => {
+    dirty.current = value;
   }, []);
 
-  async function save() {
-    if (!draft) return;
+  function open(next: NonNullable<Panel>, opener: HTMLElement) {
+    if (dirty.current && !window.confirm(t("unsaved_confirm"))) return;
+    returnFocusTo.current = opener;
+    setMessage(null);
+    setPanel(next);
+    setPanelId((n) => n + 1); // a fresh form each time
+  }
+
+  // When a form closes, the keyboard goes back to the button that opened it
+  // (after a save: once the list has been loaded and buttons work again).
+  const closing = useRef(false);
+  function close() {
+    closing.current = true;
+    setPanel(null);
+  }
+  useEffect(() => {
+    if (panel || busy || !closing.current) return;
+    closing.current = false;
+    const target = returnFocusTo.current;
+    (target?.isConnected ? target : newButton.current)?.focus();
+  }, [panel, busy]);
+
+  async function remove(server: Server) {
+    if (!window.confirm(t("server_delete_confirm", { name: server.name }))) return;
     setBusy(true);
     setError(null);
-    setMsg(null);
     try {
-      const payload: CreateServerRequest = {
-        name: draft.name,
-        host: draft.host,
-        port: draft.port,
-        auth_type: draft.auth_type,
-      };
-      if (draft.id) {
-        await api.updateServer(draft.id, payload);
-        setMsg(`Updated ${draft.name}`);
-      } else {
-        const s = await api.createServer(payload);
-        setMsg(`Created ${s.name} (id=${s.id.slice(0, 8)})`);
-      }
-      setDraft(null);
+      await api.deleteServer(server.id);
+      setMessage(t("server_deleted", { name: server.name }));
+      returnFocusTo.current = newButton.current;
+      close();
       await refresh();
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function del(s: Server) {
-    if (!window.confirm(`Delete server ${s.name}?`)) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.deleteServer(s.id);
-      setMsg(`Deleted ${s.name}`);
-      await refresh();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function probe() {
-    if (!probeFor) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.probeServer(probeFor, {
-        username: probeUser,
-        password: probePass,
-      });
-      setProbeResult(r);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="space-y-3">
-      <header className="flex items-center gap-3 hairline-b pb-3">
-        <p className="font-display text-lg text-ink">Servers</p>
-        <p className="text-xs text-mute">
-          {servers.length} registered ·{" "}
-          {isAdmin
-            ? "add, edit, delete; use \"probe\" to test connectivity"
-            : "read-only · select a server to prefill the connection form"}
-        </p>
-        <div className="ml-auto flex items-center gap-2 text-[11px] font-mono">
-          {isAdmin ? (
-            <button
-              type="button"
-              className="btn-accent"
-              onClick={() => setDraft(EMPTY_DRAFT)}
-              disabled={busy}
-            >
-              New server
-            </button>
-          ) : null}
-          <button type="button" className="btn-ghost" onClick={() => void refresh()} disabled={busy}>
-            Refresh
-          </button>
+    <div className="space-y-4">
+      <header className="flex flex-wrap items-center gap-3 hairline-b pb-3">
+        <div className="min-w-0 flex-1 basis-60">
+          <h2 className="font-display text-lg text-ink">{t("tab_servers")}</h2>
+          <p className="text-xs text-mute">
+            {servers ? `${t("servers_count", { n: servers.length })} · ` : ""}
+            {isAdmin ? t("servers_admin_note") : t("servers_user_note")}
+          </p>
         </div>
+        {isAdmin ? (
+          <button
+            ref={newButton}
+            type="button"
+            className="btn-accent"
+            onClick={(e) => open({ kind: "new" }, e.currentTarget)}
+            disabled={busy}
+          >
+            {t("server_new")}
+          </button>
+        ) : null}
+        <button type="button" className="btn-ghost" onClick={() => void refresh()} disabled={busy}>
+          {busy ? t("refreshing") : t("refresh")}
+        </button>
       </header>
 
-      {error ? (
-        <div className="hairline p-3 text-[11px] font-mono text-flag">{error}</div>
-      ) : null}
-      {msg ? (
-        <div className="hairline p-3 text-[11px] font-mono text-accent">{msg}</div>
+      <ErrorBox message={error} />
+      {message ? (
+        <p role="status" className="hairline bg-card p-3 text-xs text-ink">
+          {message}
+        </p>
       ) : null}
 
-      <div className="hairline">
-        <table className="w-full font-mono text-xs">
-          <thead>
-            <tr className="text-left text-mute">
-              <th className="px-4 py-2 font-normal">name</th>
-              <th className="px-2 py-2 font-normal">host</th>
-              <th className="px-2 py-2 font-normal">port</th>
-              <th className="px-2 py-2 font-normal">auth</th>
-              <th className="px-2 py-2 font-normal">id</th>
-              <th className="px-2 py-2 font-normal text-right">actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {servers.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-4 py-3 text-mute text-center">
-                  No servers yet. Click "New server".
-                </td>
-              </tr>
-            ) : null}
-            {servers.map((s) => (
-              <tr key={s.id} className="hairline-t">
-                <td className="px-4 py-2 text-ink">{s.name}</td>
-                <td className="px-2 py-2 text-ink">{s.host}</td>
-                <td className="px-2 py-2 text-ink">{s.port}</td>
-                <td className="px-2 py-2 text-ink">{s.auth_type}</td>
-                <td className="px-2 py-2 text-mute">{s.id.slice(0, 8)}</td>
-                <td className="px-2 py-2 text-right space-x-1 whitespace-nowrap">
-                  {onActivate ? (
-                    <button
-                      type="button"
-                      className={s.id === activeServerId ? "pill-sensitivity-sensitive" : "btn-ghost"}
-                      onClick={() => onActivate(s)}
-                    >
-                      {s.id === activeServerId ? "Active" : "Use"}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => {
-                      setProbeFor(s.id);
-                      setProbeResult(null);
-                    }}
-                  >
-                    Probe
-                  </button>
-                  {isAdmin ? (
-                    <>
+      {/* The form is above the list, next to the button that opens it. */}
+      {panel?.kind === "probe" ? (
+        <ServerProbe key={panelId} server={panel.server} onClose={close} />
+      ) : panel ? (
+        <ServerForm
+          key={panelId}
+          server={panel.kind === "edit" ? panel.server : null}
+          onDirtyChange={setDirty}
+          onCancel={close}
+          onSaved={(saved) => {
+            setMessage(
+              t(panel.kind === "edit" ? "server_updated" : "server_created", { name: saved.name }),
+            );
+            close();
+            void refresh();
+          }}
+        />
+      ) : null}
+
+      {servers === null ? (
+        error ? null : (
+          <p role="status" className="hairline p-6 text-center text-sm text-mute">
+            {t("loading")}
+          </p>
+        )
+      ) : servers.length === 0 ? (
+        <p className="hairline bg-card p-6 text-center text-sm text-ink">
+          {isAdmin ? t("servers_empty_admin") : t("servers_empty_user")}
+        </p>
+      ) : (
+        <div className="hairline bg-card">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-mute">
+                  <th className="px-4 py-2 font-normal">{t("name")}</th>
+                  <th className="px-2 py-2 font-normal">{t("host")}</th>
+                  <th className="px-2 py-2 font-normal">{t("port")}</th>
+                  <th className="px-2 py-2 font-normal">{t("auth")}</th>
+                  <th className="px-4 py-2 font-normal text-right">{t("actions")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {servers.map((s) => (
+                  <tr key={s.id} className="hairline-t text-ink">
+                    <td className="px-4 py-2 break-words">{s.name}</td>
+                    <td className="px-2 py-2 break-all">{s.host}</td>
+                    <td className="px-2 py-2">{s.port}</td>
+                    <td className="px-2 py-2">
+                      {s.auth_type === "windows" ? t("auth_windows") : t("auth_sql")}
+                    </td>
+                    <td className="space-x-1 whitespace-nowrap px-4 py-2 text-right">
+                      <button
+                        type="button"
+                        className={s.id === activeServerId ? "btn" : "btn-ghost"}
+                        aria-pressed={s.id === activeServerId}
+                        onClick={() => {
+                          if (dirty.current && !window.confirm(t("unsaved_confirm"))) return;
+                          setPanel(null);
+                          setMessage(
+                            t(
+                              s.auth_type === "windows"
+                                ? "server_selected_windows"
+                                : "server_selected_note",
+                              { name: s.name },
+                            ),
+                          );
+                          onActivate(s);
+                        }}
+                      >
+                        {s.id === activeServerId ? t("server_active") : t("server_use")}
+                      </button>
                       <button
                         type="button"
                         className="btn-ghost"
-                        onClick={() => {
-                          setDraft({
-                            id: s.id,
-                            name: s.name,
-                            host: s.host,
-                            port: s.port,
-                            auth_type: s.auth_type,
-                          });
-                        }}
+                        onClick={(e) => open({ kind: "probe", server: s }, e.currentTarget)}
                       >
-                        Edit
+                        {t("server_probe")}
                       </button>
-                      <button type="button" className="btn-ghost" onClick={() => void del(s)}>
-                        Delete
-                      </button>
-                    </>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {draft && isAdmin ? (
-        <div className="hairline p-4 space-y-3">
-          <p className="text-[10px] font-mono uppercase tracking-wider text-mute">
-            {draft.id ? "Edit server" : "New server"}
-          </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <label className="text-[11px] font-mono">
-              <span className="text-mute">name</span>
-              <input
-                className="input mt-1"
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                required
-              />
-            </label>
-            <label className="text-[11px] font-mono">
-              <span className="text-mute">host</span>
-              <input
-                className="input mt-1"
-                value={draft.host}
-                onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-                required
-              />
-            </label>
-            <label className="text-[11px] font-mono">
-              <span className="text-mute">port</span>
-              <input
-                className="input mt-1"
-                type="number"
-                min={1}
-                max={65535}
-                value={draft.port}
-                onChange={(e) => setDraft({ ...draft, port: Number(e.target.value) })}
-                required
-              />
-            </label>
-            <label className="text-[11px] font-mono">
-              <span className="text-mute">auth</span>
-              <select
-                className="input mt-1"
-                value={draft.auth_type}
-                onChange={(e) =>
-                  setDraft({ ...draft, auth_type: e.target.value as "sql" | "windows" })
-                }
-              >
-                <option value="sql">sql</option>
-                <option value="windows">windows</option>
-              </select>
-            </label>
-          </div>
-          <div className="flex items-center gap-2 text-[11px] font-mono">
-            <button type="button" className="btn-accent" onClick={() => void save()} disabled={busy}>
-              {busy ? "Saving…" : draft.id ? "Save changes" : "Create"}
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setDraft(null)}>
-              Cancel
-            </button>
+                      {isAdmin ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={(e) => open({ kind: "edit", server: s }, e.currentTarget)}
+                          >
+                            {t("edit")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost text-flag"
+                            onClick={() => void remove(s)}
+                            disabled={busy}
+                          >
+                            {t("delete")}
+                          </button>
+                        </>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
-      ) : null}
-
-      {probeFor ? (
-        <div className="hairline p-4 space-y-3">
-          <p className="text-[10px] font-mono uppercase tracking-wider text-mute">
-            probe · server {probeFor.slice(0, 8)}…
-          </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <label className="text-[11px] font-mono">
-              <span className="text-mute">username</span>
-              <input
-                className="input mt-1"
-                value={probeUser}
-                onChange={(e) => setProbeUser(e.target.value)}
-              />
-            </label>
-            <label className="text-[11px] font-mono">
-              <span className="text-mute">password (not stored)</span>
-              <input
-                className="input mt-1"
-                type="password"
-                value={probePass}
-                onChange={(e) => setProbePass(e.target.value)}
-              />
-            </label>
-          </div>
-          <div className="flex items-center gap-2 text-[11px] font-mono">
-            <button
-              type="button"
-              className="btn-accent"
-              onClick={() => void probe()}
-              disabled={busy || !probePass}
-            >
-              {busy ? "Probing…" : "Run probe"}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                setProbeFor(null);
-                setProbeResult(null);
-              }}
-            >
-              Close
-            </button>
-          </div>
-          {probeResult ? (
-            <div className="hairline p-3 text-[11px] font-mono">
-              {probeResult.reachable ? (
-                <span className="text-accent">reachable</span>
-              ) : (
-                <span className="text-flag">unreachable: {probeResult.error}</span>
-              )}
-              {probeResult.databases ? (
-                <div className="mt-1 text-mute">
-                  databases: {probeResult.databases.join(", ")}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      )}
     </div>
   );
 }

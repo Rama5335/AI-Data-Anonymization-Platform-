@@ -10,13 +10,14 @@ running an update.
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.agents.masking_orchestrator import (
     MaskingOrchestrator,
     MaskingOrchestratorError,
 )
+from app.api.errors import ApiError
 from app.database.session import session_scope
 from app.models.entities import User
 from app.security.deps import get_current_user
@@ -52,7 +53,7 @@ def prepare_masking(req: PrepareRequest, user: User = Depends(get_current_user))
         try:
             orch.prepare(req.job_id)
         except MaskingOrchestratorError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise ApiError(409, "masking_unavailable", str(exc)) from exc
         return {"job_id": req.job_id, "status": "ready"}
     finally:
         session.close()
@@ -66,7 +67,7 @@ def mask_value_endpoint(req: MaskRequest, user: User = Depends(get_current_user)
         try:
             ctx = orch.load(req.job_id)
         except MaskingOrchestratorError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise ApiError(409, "masking_unavailable", str(exc)) from exc
         output = orch.mask(ctx, req.table, req.column, req.value)
         return MaskResponse(
             job_id=req.job_id,

@@ -187,7 +187,7 @@ class TestAnonymizationAgent:
         assert result == ["fallback@test.com"]
 
     def test_wrong_length_result_padded(self):
-        llm = _PadLLM(resp=["only_one"])
+        llm = _PadLLM(resp=["only@one.com"])
         agent = AnonymizationAgent(llm)
         ctx = AnonymizationContext(job_id="j1", llm_client=llm)
         result = agent.anonymize_column(
@@ -200,7 +200,7 @@ class TestAnonymizationAgent:
             values=["a@b.com", "c@d.com", "e@f.com"],
         )
         assert len(result) == 3
-        assert result[0] == "only_one"
+        assert result[0] == "only@one.com"
         assert result[1] == ""
         assert result[2] == ""
 

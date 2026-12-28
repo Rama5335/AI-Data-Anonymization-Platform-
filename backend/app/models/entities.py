@@ -5,17 +5,24 @@ from uuid import uuid4
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
     Integer,
     String,
     Text,
+    Unicode,
+    UnicodeText,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampedModel, utc_now
+
+# Names and free text use Unicode types: on SQL Server a plain ``String`` is
+# VARCHAR, whose default code page has no ğ, ı, İ or ş, so a user or table
+# with such a name could be saved but never found again.
 
 
 def new_id() -> str:
@@ -25,7 +32,7 @@ def new_id() -> str:
 class User(TimestampedModel, Base):
     __tablename__ = "users"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    username: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    username: Mapped[str] = mapped_column(Unicode(128), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(512))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role: Mapped[str] = mapped_column(String(32), default="user")
@@ -34,8 +41,8 @@ class User(TimestampedModel, Base):
 class Server(TimestampedModel, Base):
     __tablename__ = "servers"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    name: Mapped[str] = mapped_column(String(128), unique=True)
-    host: Mapped[str] = mapped_column(String(255))
+    name: Mapped[str] = mapped_column(Unicode(128), unique=True)
+    host: Mapped[str] = mapped_column(Unicode(255))
     port: Mapped[int] = mapped_column(Integer, default=1433)
     auth_type: Mapped[str] = mapped_column(String(32))
 
@@ -47,7 +54,7 @@ class Connection(TimestampedModel, Base):
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     server_id: Mapped[str] = mapped_column(ForeignKey("servers.id"), index=True)
-    database_name: Mapped[str] = mapped_column(String(128))
+    database_name: Mapped[str] = mapped_column(Unicode(128))
     encrypted_connection_string: Mapped[str] = mapped_column(Text)
 
 
@@ -82,16 +89,16 @@ class ClassificationResult(TimestampedModel, Base):
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), index=True)
-    schema_name: Mapped[str] = mapped_column(String(128))
-    table_name: Mapped[str] = mapped_column(String(128))
-    column_name: Mapped[str] = mapped_column(String(128))
+    schema_name: Mapped[str] = mapped_column(Unicode(128))
+    table_name: Mapped[str] = mapped_column(Unicode(128))
+    column_name: Mapped[str] = mapped_column(Unicode(128))
     sensitivity: Mapped[str] = mapped_column(String(64))
     confidence: Mapped[float] = mapped_column()
-    reasoning: Mapped[str] = mapped_column(Text)
+    reasoning: Mapped[str] = mapped_column(UnicodeText)
     suggested_strategy: Mapped[str] = mapped_column(String(64))
     attempts: Mapped[int] = mapped_column(Integer, default=1)
     ok: Mapped[bool] = mapped_column(Boolean, default=True)
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(UnicodeText, nullable=True)
 
 
 class Approval(TimestampedModel, Base):
@@ -109,7 +116,7 @@ class Approval(TimestampedModel, Base):
     approved_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     decision: Mapped[str] = mapped_column(String(32))  # approve | reject | override
     masking_strategy: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    comment: Mapped[str | None] = mapped_column(UnicodeText, nullable=True)
     excluded: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
@@ -135,7 +142,7 @@ class ExecutionHistory(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(32), index=True)
-    error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_summary: Mapped[str | None] = mapped_column(UnicodeText, nullable=True)
 
 
 class BackupRecord(Base):
@@ -154,16 +161,16 @@ class BackupRecord(Base):
     __table_args__ = (UniqueConstraint("backup_path", name="uq_backup_record_path"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id"), nullable=True, index=True)
-    database_name: Mapped[str] = mapped_column(String(128), index=True)
+    database_name: Mapped[str] = mapped_column(Unicode(128), index=True)
     # Bounded length because ``backup_path`` is part of a UNIQUE constraint
     # (see ``__table_args__``). SQL Server rejects TEXT/VARCHAR(MAX) as an
     # index key column (error 1919), so keep the ORM in step with the
     # migration (VARCHAR(512)).
-    backup_path: Mapped[str] = mapped_column(String(512))
-    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    backup_path: Mapped[str] = mapped_column(Unicode(512))
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     verified: Mapped[bool] = mapped_column(Boolean, default=False)
     verification_method: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(UnicodeText, nullable=True)
     created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
@@ -180,8 +187,8 @@ class DiscoveredTable(Base):
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), index=True)
-    schema_name: Mapped[str] = mapped_column(String(128))
-    table_name: Mapped[str] = mapped_column(String(128))
+    schema_name: Mapped[str] = mapped_column(Unicode(128))
+    table_name: Mapped[str] = mapped_column(Unicode(128))
     object_type: Mapped[str] = mapped_column(String(32))
     discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
@@ -193,11 +200,11 @@ class DiscoveredColumn(Base):
     __table_args__ = (UniqueConstraint("table_id", "name", name="uq_discovered_column"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     table_id: Mapped[str] = mapped_column(ForeignKey("discovered_tables.id"), index=True)
-    name: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(Unicode(128))
     ordinal_position: Mapped[int] = mapped_column(Integer)
     data_type: Mapped[str] = mapped_column(String(64))
     is_nullable: Mapped[bool] = mapped_column(Boolean, default=True)
-    column_default: Mapped[str | None] = mapped_column(Text, nullable=True)
+    column_default: Mapped[str | None] = mapped_column(UnicodeText, nullable=True)
     character_maximum_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
     numeric_precision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     numeric_scale: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -212,10 +219,10 @@ class DiscoveredForeignKey(Base):
     __table_args__ = (UniqueConstraint("column_id", name="uq_discovered_fk_column"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     column_id: Mapped[str] = mapped_column(ForeignKey("discovered_columns.id"), index=True)
-    fk_name: Mapped[str] = mapped_column(String(128))
-    referenced_schema: Mapped[str] = mapped_column(String(128))
-    referenced_table: Mapped[str] = mapped_column(String(128))
-    referenced_column: Mapped[str] = mapped_column(String(128))
+    fk_name: Mapped[str] = mapped_column(Unicode(128))
+    referenced_schema: Mapped[str] = mapped_column(Unicode(128))
+    referenced_table: Mapped[str] = mapped_column(Unicode(128))
+    referenced_column: Mapped[str] = mapped_column(Unicode(128))
 
 
 class DiscoveredIndex(Base):
@@ -229,7 +236,7 @@ class DiscoveredIndex(Base):
     __table_args__ = (UniqueConstraint("table_id", "name", name="uq_discovered_index"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     table_id: Mapped[str] = mapped_column(ForeignKey("discovered_tables.id"), index=True)
-    name: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(Unicode(128))
     is_unique: Mapped[bool] = mapped_column(Boolean, default=False)
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
     column_names: Mapped[list] = mapped_column(JSON, default=list)
@@ -248,7 +255,7 @@ class DiscoveredConstraint(Base):
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     table_id: Mapped[str] = mapped_column(ForeignKey("discovered_tables.id"), index=True)
-    name: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(Unicode(128))
     constraint_type: Mapped[str] = mapped_column(String(32))
 
 
@@ -312,7 +319,7 @@ class TokenVault(Base):
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), index=True)
-    table_name: Mapped[str] = mapped_column(String(128))
-    column_name: Mapped[str] = mapped_column(String(128))
+    table_name: Mapped[str] = mapped_column(Unicode(128))
+    column_name: Mapped[str] = mapped_column(Unicode(128))
     tokenized_value: Mapped[str] = mapped_column(String(128))
-    original_value: Mapped[str] = mapped_column(Text)
+    original_value: Mapped[str] = mapped_column(UnicodeText)

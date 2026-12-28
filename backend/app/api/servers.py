@@ -5,18 +5,19 @@ probes a server using short-lived credentials (the same pattern the
 ephemeral-discovery /schema/discover endpoint uses).
 """
 
+import re
 from datetime import datetime
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.api.errors import ApiError, driver_error, invalid_connection
 from app.database.session import session_scope
 from app.models.entities import Connection, Server, User
 from app.security.deps import get_current_user, require_role
-from app.security.redaction import redact_text
 
 router = APIRouter(prefix="/servers", tags=["servers"])
 
@@ -31,16 +32,41 @@ class ServerOut(BaseModel):
     updated_at: datetime
 
 
+# Created by schema discovery to attach its jobs to; not a server anyone
+# registered, so it is not listed.
+_INTERNAL_SERVER = "ephemeral-discovery"
+
+
+def _clean(value: object) -> object:
+    """Trim text, so a name or host of only spaces counts as empty."""
+    return value.strip() if isinstance(value, str) else value
+
+
+def _check_host(value: str) -> str:
+    if re.search(r"[\s;{}/,\x00-\x1f]", value):
+        raise ValueError("must be a host name or IP address without a port")
+    return value
+
+
+ServerName = Annotated[str, BeforeValidator(_clean), Field(min_length=1, max_length=128)]
+ServerHost = Annotated[
+    str,
+    BeforeValidator(_clean),
+    Field(min_length=1, max_length=255),
+    AfterValidator(_check_host),
+]
+
+
 class CreateServerRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=128)
-    host: str = Field(min_length=1, max_length=255)
+    name: ServerName
+    host: ServerHost
     port: int = Field(default=1433, ge=1, le=65535)
     auth_type: str = Field(default="sql", pattern="^(sql|windows)$")
 
 
 class UpdateServerRequest(BaseModel):
-    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
-    host: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    name: Optional[ServerName] = None
+    host: Optional[ServerHost] = None
     port: Optional[int] = Field(default=None, ge=1, le=65535)
     auth_type: Optional[str] = Field(default=None, pattern="^(sql|windows)$")
 
@@ -58,6 +84,7 @@ class ProbeResult(BaseModel):
     reachable: bool
     databases: list[str] | None = None
     error: str | None = None
+    error_code: str | None = None
 
 
 def _to_out(s: Server) -> ServerOut:
@@ -78,7 +105,11 @@ def list_servers(
 ) -> list[ServerOut]:
     session = session_scope()
     try:
-        rows = list(session.execute(select(Server).order_by(Server.name)).scalars())
+        rows = list(
+            session.execute(
+                select(Server).where(Server.name != _INTERNAL_SERVER).order_by(Server.name)
+            ).scalars()
+        )
         return [_to_out(s) for s in rows]
     finally:
         session.close()
@@ -102,9 +133,8 @@ def create_server(
             session.commit()
         except IntegrityError as exc:
             session.rollback()
-            raise HTTPException(
-                status_code=409,
-                detail=f"Server name {req.name!r} already exists.",
+            raise ApiError(
+                409, "server_name_taken", f"Server name {req.name!r} already exists."
             ) from exc
         session.refresh(server)
         return _to_out(server)
@@ -121,7 +151,7 @@ def get_server(
     try:
         s = session.get(Server, server_id)
         if s is None:
-            raise HTTPException(status_code=404, detail=f"Server {server_id!r} not found.")
+            raise ApiError(404, "server_not_found", f"Server {server_id!r} not found.")
         return _to_out(s)
     finally:
         session.close()
@@ -137,7 +167,7 @@ def update_server(
     try:
         s = session.get(Server, server_id)
         if s is None:
-            raise HTTPException(status_code=404, detail=f"Server {server_id!r} not found.")
+            raise ApiError(404, "server_not_found", f"Server {server_id!r} not found.")
         if req.name is not None:
             s.name = req.name
         if req.host is not None:
@@ -150,8 +180,8 @@ def update_server(
             session.commit()
         except IntegrityError as exc:
             session.rollback()
-            raise HTTPException(
-                status_code=409, detail=f"Server name {req.name!r} already exists."
+            raise ApiError(
+                409, "server_name_taken", f"Server name {req.name!r} already exists."
             ) from exc
         session.refresh(s)
         return _to_out(s)
@@ -168,18 +198,17 @@ def delete_server(
     try:
         s = session.get(Server, server_id)
         if s is None:
-            raise HTTPException(status_code=404, detail=f"Server {server_id!r} not found.")
+            raise ApiError(404, "server_not_found", f"Server {server_id!r} not found.")
         # Refuse to delete if there are Connections referencing it.
         conns = list(
             session.execute(select(Connection).where(Connection.server_id == server_id)).scalars()
         )
         if conns:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Cannot delete: {len(conns)} Connection(s) reference this server. "
-                    "Delete them first."
-                ),
+            raise ApiError(
+                409,
+                "server_in_use",
+                f"Cannot delete: {len(conns)} Connection(s) reference this server. "
+                "Delete them first.",
             )
         session.delete(s)
         session.commit()
@@ -207,7 +236,7 @@ def probe_server(
     try:
         s = session.get(Server, server_id)
         if s is None:
-            raise HTTPException(status_code=404, detail=f"Server {server_id!r} not found.")
+            raise ApiError(404, "server_not_found", f"Server {server_id!r} not found.")
     finally:
         session.close()
 
@@ -226,21 +255,21 @@ def probe_server(
     try:
         url = build_mssql_url(details)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise invalid_connection(exc) from exc
     client = MssqlDiscoveryClient(url, details.timeout_seconds)
     try:
         try:
             dbs = client.list_databases()
         except Exception as exc:  # noqa: BLE001
+            failure = driver_error(exc)
             return ProbeResult(
                 server_id=server_id,
                 host=s.host,
                 port=s.port,
                 reachable=False,
                 databases=None,
-                # Driver errors can embed connection-string fragments
-                # (including passwords); never echo them verbatim.
-                error=redact_text(str(exc)),
+                error=failure.detail,
+                error_code=failure.code,
             )
         return ProbeResult(
             server_id=server_id,

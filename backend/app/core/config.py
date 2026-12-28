@@ -64,10 +64,14 @@ class Settings(BaseSettings):
     jwt_secret_key: SecretStr
     jwt_algorithm: str = "HS256"
     jwt_access_token_minutes: int = Field(default=30, ge=1, le=1_440)
+    # How long a sign-in survives page reloads (HttpOnly cookie).
+    session_hours: int = Field(default=12, ge=1, le=168)
     credential_encryption_key: SecretStr
     # Comma-separated list of browser origins allowed to call the API.
     # Example: "https://anonymizer.example.com,http://localhost:5173"
-    cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://localhost:5174"
+    cors_origins: str = (
+        "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://localhost:5174"
+    )
     llm_provider: str = Field(
         default="ollama",
         pattern="^(ollama|mock)$",

@@ -23,7 +23,8 @@ if not _db_url:
 
     _db_url = get_settings().database_url.get_secret_value()
 if _db_url:
-    config.set_main_option("sqlalchemy.url", _db_url)
+    # "%" is special to the ini parser; URL-encoded passwords contain it.
+    config.set_main_option("sqlalchemy.url", _db_url.replace("%", "%%"))
 
 
 def run_migrations_offline() -> None:

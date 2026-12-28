@@ -9,13 +9,13 @@ re-reads.
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.agents.sampling import SamplingAgent
+from app.api.errors import driver_error, invalid_connection
 from app.database.sampling import MssqlSampler
 from app.database.session import session_scope
 from app.database.url import build_mssql_url
 from app.models.entities import DiscoveredTable, User
 from app.schemas.sampling import SampleResultResponse, SampleTableRequest
 from app.security.deps import get_current_user
-from app.security.redaction import redact_text
 
 router = APIRouter(prefix="/sampling", tags=["sampling"])
 
@@ -28,7 +28,7 @@ def sample_table(
     try:
         target_url = build_mssql_url(request.connection)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise invalid_connection(exc) from exc
 
     session = session_scope()
     try:
@@ -50,10 +50,7 @@ def sample_table(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 - surface any driver failure as 503
-            # Driver errors can embed connection-string fragments.
-            raise HTTPException(
-                status_code=503, detail=f"Sampling failed: {redact_text(str(exc))}"
-            ) from exc
+            raise driver_error(exc) from exc
         finally:
             sampler.dispose()
 

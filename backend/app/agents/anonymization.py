@@ -29,7 +29,7 @@ from app.classification.prompts import (
 BATCH_SIZE = 50
 
 # Simple email validation regex
-_EMAIL_RE = re.compile(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$')
+_EMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
 
 @dataclass
@@ -46,13 +46,14 @@ class AnonymizationContext:
 
 def _validate_email_format(values: list[str], column_name: str) -> list[str]:
     """Validate that all values are valid email addresses.
-    
+
     If a value is not a valid email, replace it with a fake email
     to ensure database constraints are met.
     """
     from faker import Faker
+
     faker = Faker()
-    
+
     validated = []
     for val in values:
         if not val or val == "":
@@ -69,7 +70,7 @@ def _validate_email_format(values: list[str], column_name: str) -> list[str]:
             # Generate a simple fake email
             fake_email = faker.email()
             validated.append(fake_email)
-    
+
     return validated
 
 

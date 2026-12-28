@@ -72,13 +72,23 @@ body {
   }
 
   .input::placeholder {
-    color: #a99ab0;
+    color: #7a6a82;
   }
 
   .input:focus {
     outline: none;
     border-color: #b887d8;
     box-shadow: 0 0 0 3px rgba(184, 135, 216, 0.15);
+  }
+
+  /* Stays visible until the value is corrected. */
+  .input[aria-invalid="true"] {
+    border-color: #be123c;
+    box-shadow: 0 0 0 1px #be123c;
+  }
+
+  .input[aria-invalid="true"]:focus {
+    box-shadow: 0 0 0 3px rgba(190, 18, 60, 0.2);
   }
 
   .btn {
@@ -111,18 +121,18 @@ body {
   .btn-accent {
     @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium transition-all disabled:opacity-40 disabled:cursor-not-allowed;
     color: #fff;
-    background: linear-gradient(135deg, #b46fc9, #8054a8);
+    background: linear-gradient(135deg, #9a55b0, #8054a8);
     border: 1px solid #a36aba;
     border-radius: 10px;
   }
 
   .btn-accent:hover:not(:disabled) {
-    background: linear-gradient(135deg, #a25bb9, #684087);
+    background: linear-gradient(135deg, #8a479f, #684087);
     box-shadow: 0 4px 12px rgba(128, 84, 168, 0.2);
   }
 
   .pill {
-    @apply inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono uppercase tracking-wider border;
+    @apply inline-flex whitespace-nowrap items-center gap-1 px-2 py-1 text-[10px] font-mono uppercase tracking-wider border;
     border-radius: 999px;
     border-color: #eadfed;
     background: #fff;
@@ -144,7 +154,7 @@ body {
 
   .pill-nullable {
     @apply pill;
-    color: #8e7b96;
+    color: #6e5a6b;
   }
 
   .pill-not-null {

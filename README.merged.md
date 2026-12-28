@@ -230,7 +230,7 @@ Kontrol listesi:
 8. Docker healthcheck'i `/health/ready` kullanacak şekilde ayarlayın.
 9. İlk başarılı girişten sonra `BOOTSTRAP_ADMIN_*` değişkenlerini kaldırın.
 10. `docs/SECURITY.md` içindeki bilinen sınırlamaları gözden geçirin (tek onaylayıcı,
-    giriş hız sınırı yok, `RESTORE VERIFYONLY`, npm audit uyarıları).
+    giriş hız sınırı yok, `RESTORE VERIFYONLY`).
 
 Sağlık uçları:
 
